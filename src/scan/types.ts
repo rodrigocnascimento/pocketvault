@@ -1,4 +1,4 @@
-import type { FileInfo } from '../fs/access';
+import type { Dir, FileInfo } from '../fs/access';
 import type { GamelistEntry, MediaField } from '../xml/gamelist';
 import type { ScanCacheRecord } from './scanCache';
 
@@ -25,7 +25,7 @@ export interface Game {
 export interface SystemScan {
   /** nome do sistema (pasta), ex.: "psx" */
   system: string;
-  dir: FileSystemDirectoryHandle;
+  dir: Dir;
   games: Game[];
   /** todos os arquivos da pasta (rel -> info) */
   files: Map<string, FileInfo>;

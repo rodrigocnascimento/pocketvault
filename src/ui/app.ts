@@ -6,11 +6,11 @@ import { DEFAULT_MEDIA_CHOICE, type MediaChoice } from '../queue/planner';
 import { DEFAULT_GAMELIST_OPTIONS, flushJobs, mergeIntoDestination, type GamelistWriteOptions } from '../gamelist/writer';
 import type { BaseInfo } from '../scan/base';
 import type { SystemScan } from '../scan/types';
-import { tryGetDir, tryGetFile } from '../fs/access';
-import { driveInfo, listDrives, locateHandle, type DriveInfo } from '../fs/disk';
+import { driveRootOf, ensureDir, statFile, tryGetDir, type Dir } from '../fs/access';
+import { driveInfo, listDrives, type DriveInfo } from '../fs/disk';
 import { fmtBytes, GB } from '../util/format';
 
-/** Espaço do cartão alvo: lido automaticamente (API local) ou informado à mão. */
+/** Espaço do cartão alvo: lido automaticamente do drive ou informado à mão. */
 export interface SpaceInfo {
   known: boolean;
   source: 'auto' | 'manual' | null;
@@ -29,7 +29,7 @@ export interface Settings {
   /** espaço informado manualmente por nome de alvo */
   space: Record<string, { capacityGB: number; freeGB: number }>;
   reservePct: number;
-  /** apelidos das pastas (o navegador mostra só "\\" para a raiz de um drive) */
+  /** apelidos opcionais das pastas (ex.: "F:\ cartão 128 GB") */
   labels: { base: string; target: string };
   hideEmptyDirs: boolean;
   /** drive escolhido para cada alvo (quando a detecção automática não acha) */
@@ -70,8 +70,8 @@ function loadSettings(): Settings {
 type Listener = () => void;
 
 export class App {
-  base: FileSystemDirectoryHandle | null = null;
-  target: FileSystemDirectoryHandle | null = null;
+  base: Dir | null = null;
+  target: Dir | null = null;
   baseInfo: BaseInfo | null = null;
   /** 'single' = a pasta base já é a pasta de um sistema */
   mode: 'base' | 'single' = 'base';
@@ -82,7 +82,7 @@ export class App {
   step: 1 | 2 = 1;
   logs: { t: Date; msg: string; level: LogLevel }[] = [];
 
-  /** null = ainda não testado; false = página sem a API local (só informação manual) */
+  /** null = ainda não testado; false = não deu para listar os drives (só informação manual) */
   diskApi: boolean | null = null;
   drives: DriveInfo[] = [];
   /** drive do alvo, com a última leitura */
@@ -141,13 +141,12 @@ export class App {
     return s;
   }
 
-  /** Nome amigável da pasta (apelido > nome; raiz de drive vira "Raiz do drive"). */
+  /** Nome amigável da pasta (apelido > caminho completo). */
   displayName(which: 'base' | 'target'): string {
-    const h = which === 'base' ? this.base : this.target;
+    const d = which === 'base' ? this.base : this.target;
     const label = this.settings.labels[which]?.trim();
     if (label) return label;
-    if (!h) return '';
-    return isDriveRoot(h) ? 'Raiz de um drive' : h.name;
+    return d?.path ?? '';
   }
 
   totalSelected(): number {
@@ -157,27 +156,27 @@ export class App {
   }
 
   /** Nome do sistema -> handle da pasta de origem */
-  async sourceDirFor(system: string): Promise<FileSystemDirectoryHandle | null> {
+  async sourceDirFor(system: string): Promise<Dir | null> {
     if (!this.base) return null;
     if (this.mode === 'single') return this.base;
     return tryGetDir(this.base, system);
   }
 
   /** Pasta do sistema no alvo; cria se `create` (nunca em dry-run). */
-  async targetDirFor(system: string, create: boolean): Promise<FileSystemDirectoryHandle | null> {
+  async targetDirFor(system: string, create: boolean): Promise<Dir | null> {
     if (!this.target) return null;
     if (this.mode === 'single') return this.target;
-    if (create) return this.target.getDirectoryHandle(system, { create: true });
+    if (create) return ensureDir(this.target, system);
     return tryGetDir(this.target, system);
   }
 
   spaceFor(): { capacityGB: number; freeGB: number } {
-    const key = this.target?.name ?? '';
+    const key = this.target?.path ?? '';
     return this.settings.space[key] ?? { capacityGB: 0, freeGB: 0 };
   }
 
   setSpace(v: { capacityGB: number; freeGB: number }) {
-    const key = this.target?.name ?? '';
+    const key = this.target?.path ?? '';
     this.settings.space[key] = v;
     this.manualCopied = 0;
     this.saveSettings();
@@ -218,11 +217,13 @@ export class App {
       this.diskApi = drives !== null;
       this.drives = drives ?? [];
       if (!drives) return;
-      const found = await locateHandle(this.target);
-      const remembered = this.settings.targetDrive[this.target.name];
-      const root = found?.root ?? (remembered && drives.some((d) => d.root === remembered) ? remembered : '');
+      // o caminho real já diz o drive (ex.: F:\psx -> F:\)
+      const fromPath = driveRootOf(this.target.path);
+      const found = fromPath && drives.some((d) => d.root === fromPath) ? fromPath : '';
+      const remembered = this.settings.targetDrive[this.target.path];
+      const root = found || (remembered && drives.some((d) => d.root === remembered) ? remembered : '');
       if (!root) {
-        this.diskError = 'Não consegui descobrir sozinho qual drive é o alvo. Escolha na lista.';
+        this.diskError = `Não encontrei o drive de ${this.target.path} (cartão removido?). Escolha na lista.`;
         return;
       }
       this.setDiskFromList(root, !!found);
@@ -251,7 +252,7 @@ export class App {
       this.disk = null;
       return this.emit('disk');
     }
-    this.settings.targetDrive[this.target.name] = root;
+    this.settings.targetDrive[this.target.path] = root;
     this.saveSettings();
     this.setDiskFromList(root, false);
     this.diskError = '';
@@ -324,7 +325,7 @@ export class App {
       return;
     }
     // modo mover: tirar da origem as entradas dos jogos movidos
-    const moved = new Map<string, { dir: FileSystemDirectoryHandle; rels: string[] }>();
+    const moved = new Map<string, { dir: Dir; rels: string[] }>();
     for (const j of jobs) {
       if (!j.move || j.kind !== 'game' || !j.game) continue;
       let m = moved.get(j.system);
@@ -332,12 +333,12 @@ export class App {
       m.rels.push(j.game.rel);
     }
     for (const [sys, m] of moved) {
-      if (!(await tryGetFile(m.dir, 'gamelist.xml'))) continue;
+      if (!(await statFile(m.dir, 'gamelist.xml'))) continue;
       await mergeIntoDestination(m.dir, sys, [], { ...opts, renameDb: false }, m.rels);
     }
   }
 }
 
-export function isDriveRoot(h: FileSystemHandle): boolean {
-  return h.name === '' || h.name === '\\' || h.name === '/' || /^[a-zA-Z]:\\?$/.test(h.name);
+export function isDriveRoot(d: Dir): boolean {
+  return d.isDriveRoot();
 }

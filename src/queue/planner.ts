@@ -1,6 +1,6 @@
 // Transforma jogos/pastas selecionados em jobs de cópia (lista de arquivos por jogo).
 
-import { walk } from '../fs/access';
+import { walk, type Dir } from '../fs/access';
 import type { Game, SystemScan } from '../scan/types';
 import type { MediaField } from '../xml/gamelist';
 import type { CopyFileSpec, Job } from './types';
@@ -38,7 +38,7 @@ export function gameCopySize(scan: SystemScan, g: Game, choice: MediaChoice): nu
 export function planGame(
   scan: SystemScan,
   g: Game,
-  dstRoot: FileSystemDirectoryHandle | null,
+  dstRoot: Dir | null,
   choice: MediaChoice,
   move: boolean,
 ): Job {
@@ -49,7 +49,7 @@ export function planGame(
     const info = scan.files.get(rel);
     if (!info) return;
     seen.add(rel);
-    files.push({ rel, size: info.size, src: info.handle, mediaField });
+    files.push({ rel, size: info.size, mediaField });
   };
   // ROM primeiro (descritor .cue/.m3u por último para que o jogo só "apareça" completo)
   const roms = [...g.romFiles];
@@ -78,8 +78,8 @@ export function planGame(
 
 /** Cópia de uma pasta inteira (ex.: "bios" ou um sistema completo com o gamelist original). */
 export async function planFolderCopy(
-  srcDir: FileSystemDirectoryHandle,
-  dstDir: FileSystemDirectoryHandle | null,
+  srcDir: Dir,
+  dstDir: Dir | null,
   label: string,
   move: boolean,
   onProgress?: (n: number) => void,
@@ -87,7 +87,7 @@ export async function planFolderCopy(
   const { files } = await walk(srcDir, { onProgress });
   const specs: CopyFileSpec[] = files
     .filter((f) => !/^(thumbs\.db|\.ds_store|desktop\.ini)$/i.test(f.name))
-    .map((f) => ({ rel: f.rel, size: f.size, src: f.handle }));
+    .map((f) => ({ rel: f.rel, size: f.size }));
   // gamelist.xml por último, depois de todas as ROMs
   specs.sort((a, b) => Number(/(^|\/)gamelist\.xml$/i.test(a.rel)) - Number(/(^|\/)gamelist\.xml$/i.test(b.rel)));
   return {

@@ -1,58 +1,29 @@
-// Cliente da mini API de disco (server/diskApi.ts, embutida no `npm run dev`).
+// Drives e espaço livre, lidos direto pelo Rust (src-tauri/src/drives.rs).
+
+import { invoke } from '@tauri-apps/api/core';
 
 export interface DriveInfo {
   root: string;
   label: string;
+  /** Removable, Fixed, Network… */
   type: string;
   totalBytes: number;
   freeBytes: number;
 }
 
-async function getJson<T>(url: string, timeoutMs = 8000): Promise<T> {
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), timeoutMs);
-  try {
-    const r = await fetch(url, { signal: ctl.signal, cache: 'no-store' });
-    const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body?.error ?? `HTTP ${r.status}`);
-    return body as T;
-  } finally {
-    clearTimeout(t);
-  }
-}
-
-/** null = API indisponível (ex.: página aberta sem o servidor do projeto) */
+/** null = não deu para listar */
 export async function listDrives(): Promise<DriveInfo[] | null> {
   try {
-    const r = await getJson<{ drives: DriveInfo[] }>('/api/disk/drives');
-    return Array.isArray(r.drives) ? r.drives : null;
+    return await invoke<DriveInfo[]>('list_drives');
   } catch {
     return null;
   }
 }
 
 export async function driveInfo(root: string): Promise<{ totalBytes: number; freeBytes: number }> {
-  return getJson(`/api/disk/info?root=${encodeURIComponent(root)}`, 5000);
-}
-
-/**
- * Descobre em qual drive está a pasta alvo: grava um marcador vazio nela, pede ao servidor
- * para procurá-lo e apaga o marcador. Funciona com a raiz do drive ou uma pasta 1 nível abaixo.
- */
-export async function locateHandle(dir: FileSystemDirectoryHandle): Promise<{ root: string; folder: string } | null> {
-  const marker = `.r36mgr-probe-${Math.random().toString(36).slice(2, 12)}`;
   try {
-    const fh = await dir.getFileHandle(marker, { create: true });
-    const w = await fh.createWritable();
-    await w.close();
-  } catch {
-    return null;
-  }
-  try {
-    return await getJson<{ root: string; folder: string }>(`/api/disk/locate?marker=${marker}`, 15000);
-  } catch {
-    return null;
-  } finally {
-    await dir.removeEntry(marker).catch(() => {});
+    return await invoke('drive_info', { root });
+  } catch (e) {
+    throw new Error(String(e));
   }
 }

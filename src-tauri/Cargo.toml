@@ -1,0 +1,27 @@
+[package]
+name = "pocketvault"
+version = "0.3.1"
+description = "PocketVault: copia ROMs e mídias para o cartão SD do R36S de forma lenta, segura e verificada."
+edition = "2021"
+
+[lib]
+name = "pocketvault_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_System_Diagnostics_Debug"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

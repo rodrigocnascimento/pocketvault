@@ -3,7 +3,7 @@
 // - recriar a partir do que realmente existe no destino
 // - backup gamelist.xml -> gamelist.xml.bak e tratamento do gamelist.db (cache)
 
-import { copyWithin, readText, removePath, tryGetFile, writeText } from '../fs/access';
+import { copyWithin, readText, removePath, statFile, writeText, type Dir } from '../fs/access';
 import { scanSystem } from '../scan/scanner';
 import type { Game, SystemScan } from '../scan/types';
 import type { Job } from '../queue/types';
@@ -31,7 +31,8 @@ export interface GamelistWriteOptions {
 
 export const DEFAULT_GAMELIST_OPTIONS: GamelistWriteOptions = { lean: true, backup: true, renameDb: true, dryRun: false };
 
-const backedUp = new WeakMap<FileSystemDirectoryHandle, true>();
+/** pastas (caminho em minúsculas) que já ganharam backup nesta sessão */
+const backedUp = new Set<string>();
 
 /** Cria a entrada do jogo para o destino, mantendo só as mídias que existem lá. */
 export function entryForGame(g: Game, presentMedia: Partial<Record<MediaField, string>>, meta: GamelistEntry | null = g.meta): GamelistEntry {
@@ -45,26 +46,26 @@ export function entryForGame(g: Game, presentMedia: Partial<Record<MediaField, s
 }
 
 async function writeGamelist(
-  dst: FileSystemDirectoryHandle | null,
+  dst: Dir | null,
   entries: GamelistEntry[],
   opts: GamelistWriteOptions,
 ): Promise<string> {
-  entries.sort((a, b) => (a.fields.name ?? '').localeCompare(b.fields.name ?? '', 'pt-BR', { sensitivity: 'base', numeric: true }));
+  entries.sort((a, b) => NAME_COLLATOR.compare(a.fields.name ?? '', b.fields.name ?? ''));
   const xml = serializeGamelist(entries, { lean: opts.lean });
   if (opts.dryRun || !dst) return xml;
-  if (opts.backup && !backedUp.has(dst)) {
+  if (opts.backup && !backedUp.has(dst.path.toLowerCase())) {
     await copyWithin(dst, 'gamelist.xml', 'gamelist.xml.bak');
-    backedUp.set(dst, true);
+    backedUp.add(dst.path.toLowerCase());
   }
   await writeText(dst, 'gamelist.xml', xml);
-  if (opts.renameDb && (await tryGetFile(dst, 'gamelist.db'))) {
+  if (opts.renameDb && (await statFile(dst, 'gamelist.db'))) {
     await copyWithin(dst, 'gamelist.db', 'gamelist.db.bak');
     await removePath(dst, 'gamelist.db');
   }
   return xml;
 }
 
-async function readDestEntries(dst: FileSystemDirectoryHandle | null, system: string): Promise<Map<string, GamelistEntry>> {
+async function readDestEntries(dst: Dir | null, system: string): Promise<Map<string, GamelistEntry>> {
   const text = dst ? await readText(dst, 'gamelist.xml') : null;
   const map = new Map<string, GamelistEntry>();
   if (!text) return map;
@@ -77,7 +78,7 @@ async function readDestEntries(dst: FileSystemDirectoryHandle | null, system: st
  * `remove` = caminhos (relativos) a retirar.
  */
 export async function mergeIntoDestination(
-  dst: FileSystemDirectoryHandle | null,
+  dst: Dir | null,
   system: string,
   add: GamelistEntry[],
   opts: GamelistWriteOptions,
@@ -93,7 +94,7 @@ export async function mergeIntoDestination(
 
 /** Agrupa jobs concluídos por destino/sistema e atualiza os gamelists. Retorna o XML por sistema. */
 export async function flushJobs(jobs: Job[], opts: GamelistWriteOptions): Promise<Map<string, string>> {
-  const groups = new Map<string, { dst: FileSystemDirectoryHandle | null; entries: GamelistEntry[] }>();
+  const groups = new Map<string, { dst: Dir | null; entries: GamelistEntry[] }>();
   for (const j of jobs) {
     if (j.kind !== 'game' || !j.game) continue; // cópia de pasta inteira leva o gamelist original
     let g = groups.get(j.system);
@@ -116,7 +117,7 @@ export function gamelistForGames(games: Game[], mediaFilter: (f: MediaField) => 
     for (const [k, v] of Object.entries(g.media) as [MediaField, string][]) if (mediaFilter(k)) media[k] = v;
     return entryForGame(g, media);
   });
-  entries.sort((a, b) => (a.fields.name ?? '').localeCompare(b.fields.name ?? '', 'pt-BR', { sensitivity: 'base', numeric: true }));
+  entries.sort((a, b) => NAME_COLLATOR.compare(a.fields.name ?? '', b.fields.name ?? ''));
   return serializeGamelist(entries, { lean });
 }
 
@@ -126,7 +127,7 @@ export function gamelistForGames(games: Game[], mediaFilter: (f: MediaField) => 
  * Mídia só entra se o arquivo existir no destino.
  */
 export async function regenerateDestination(
-  dst: FileSystemDirectoryHandle,
+  dst: Dir,
   system: string,
   source: SystemScan | null,
   opts: GamelistWriteOptions,
@@ -180,3 +181,5 @@ export async function removeFromDestination(
   await mergeIntoDestination(dstScan.dir, dstScan.system, [], opts, removed);
   return files;
 }
+
+const NAME_COLLATOR = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });

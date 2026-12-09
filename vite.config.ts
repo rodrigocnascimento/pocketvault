@@ -1,14 +1,17 @@
 import { defineConfig } from 'vite';
 import { readFileSync } from 'node:fs';
-import { diskApi } from './server/diskApi';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 
+// O front roda dentro do Tauri (src-tauri). `npm run tauri dev` sobe este servidor e abre a janela.
 export default defineConfig({
-  plugins: [diskApi()],
+  clearScreen: false,
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
-  server: { port: 5173, open: true, host: 'localhost' },
-  preview: { open: false, host: 'localhost' },
-  build: { target: 'es2022' },
+  server: { port: 5173, strictPort: true, open: false, host: 'localhost' },
+  build: {
+    target: 'es2022',
+    // duas páginas: o app e a janela de ajuda
+    rollupOptions: { input: { main: 'index.html', help: 'help.html' } },
+  },
   test: { environment: 'jsdom' },
 } as any);

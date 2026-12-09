@@ -1,16 +1,25 @@
 import './styles.css';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { ask } from '@tauri-apps/plugin-dialog';
+import { setBackend } from './fs/access';
+import { tauriBackend } from './fs/tauriBackend';
 import { App } from './ui/app';
 import { h } from './ui/dom';
 import { foldersBar } from './ui/foldersBar';
 import { stepSelect } from './ui/stepSelect';
 import { stepQueue } from './ui/stepQueue';
+import { logDock } from './ui/logDock';
+import { openHelp } from './ui/help';
 import { fmtBytes } from './util/format';
+
+setBackend(tauriBackend);
 
 const app = new App();
 const select = stepSelect(app);
 const bar = foldersBar(app, () => select.open());
+select.setTop(bar.el);
 const panels = {
-  1: h('section', { class: 'step step-library' }, bar.el, select.el),
+  1: h('section', { class: 'step step-library' }, select.el),
   2: stepQueue(app),
 } as const;
 
@@ -50,8 +59,9 @@ function renderStatus() {
 }
 
 document.getElementById('app')!.append(
-  h('header', { class: 'top' }, h('div', { class: 'brand', title: `PocketVault v${__APP_VERSION__}` }, h('img', { class: 'brand-icon', src: '/pocketvault-icon.png', alt: '' }), h('img', { class: 'brand-name', src: '/pocketvault-name.svg', alt: 'PocketVault' }), h('span', { class: 'brand-ver' }, `v${__APP_VERSION__}`)), tabs, status),
+  h('header', { class: 'top' }, h('div', { class: 'brand', title: `PocketVault v${__APP_VERSION__}` }, h('img', { class: 'brand-icon', src: '/pocketvault-icon.png', alt: '' }), h('img', { class: 'brand-name', src: '/pocketvault-name.svg', alt: 'PocketVault' }), h('span', { class: 'brand-ver' }, `v${__APP_VERSION__}`)), tabs, status, h('button', { class: 'ghost small help-btn', title: 'Como usar o PocketVault', onclick: () => void openHelp() }, '? Ajuda')),
   mainEl,
+  logDock(app),
 );
 
 app.on('step', renderTabs);
@@ -65,10 +75,12 @@ app.on('settings', renderStatus);
 renderTabs();
 renderStatus();
 
-// Evita fechar a aba no meio de uma cópia
-window.addEventListener('beforeunload', (e) => {
-  if (app.queue.state === 'running' || app.queue.state === 'paused') {
-    e.preventDefault();
-    e.returnValue = '';
-  }
+// Evita fechar a janela no meio de uma cópia
+void getCurrentWindow().onCloseRequested(async (e) => {
+  if (app.queue.state !== 'running' && app.queue.state !== 'paused') return;
+  const ok = await ask('Há uma cópia em andamento. Fechar agora cancela o arquivo atual (o que já foi verificado fica no cartão). Fechar mesmo assim?', {
+    title: 'PocketVault',
+    kind: 'warning',
+  });
+  if (!ok) e.preventDefault();
 });

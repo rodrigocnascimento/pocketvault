@@ -1,8 +1,9 @@
 // Cache do índice da base no IndexedDB, por sistema.
 // Guarda só o necessário para remontar a lista sem tocar no disco (nomes, tamanhos,
-// gamelist.xml e descritores .cue/.m3u/.gdi). Os handles de arquivo NÃO são guardados:
-// são resolvidos pelo caminho quando preciso (fileHandleFor / fila de cópia).
+// gamelist.xml e descritores .cue/.m3u/.gdi). Os arquivos são
+// resolvidos pelo caminho quando preciso (filePathFor / fila de cópia).
 
+import { samePath, type Dir } from '../fs/access';
 import { openDb, SCAN_STORE } from '../fs/handleStore';
 
 export const CACHE_VERSION = 1;
@@ -39,18 +40,12 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
 }
 
 /** Garante que o cache é desta base; se a base mudou, apaga o cache antigo. */
-export async function bindCacheToBase(base: FileSystemDirectoryHandle): Promise<void> {
+export async function bindCacheToBase(base: Dir): Promise<void> {
   try {
-    const saved = (await tx<{ handle: FileSystemDirectoryHandle }>('readonly', (s) => s.get(BASE_KEY))) ?? null;
-    let same = false;
-    try {
-      same = !!saved?.handle && (await saved.handle.isSameEntry(base));
-    } catch {
-      same = false;
-    }
-    if (same) return;
+    const saved = (await tx<{ path?: string }>('readonly', (s) => s.get(BASE_KEY))) ?? null;
+    if (typeof saved?.path === 'string' && samePath(saved.path, base.path)) return;
     await tx('readwrite', (s) => void s.clear());
-    await tx('readwrite', (s) => s.put({ handle: base }, BASE_KEY));
+    await tx('readwrite', (s) => s.put({ path: base.path }, BASE_KEY));
   } catch {
     /* cache é opcional */
   }

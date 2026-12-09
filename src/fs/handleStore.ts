@@ -1,10 +1,11 @@
-// Guarda os handles das pastas escolhidas no IndexedDB para "reabrir últimas pastas".
-// O navegador ainda vai pedir permissão de novo (com um clique), mas não precisa navegar até a pasta.
+// Lembra os caminhos das pastas escolhidas (base e alvo) e abre o IndexedDB do índice.
 
 const DB = 'r36s-rom-manager';
 const STORE = 'handles';
 /** índice da base por sistema (ver scan/scanCache.ts) */
 export const SCAN_STORE = 'scans';
+
+const PATH_KEY = (which: string) => `pocketvault:path:${which}`;
 
 export function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -19,31 +20,17 @@ export function openDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveHandle(key: string, handle: FileSystemDirectoryHandle): Promise<void> {
+export function savePath(which: 'base' | 'target', path: string): void {
   try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).put(handle, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
+    localStorage.setItem(PATH_KEY(which), path);
   } catch {
     /* persistência é opcional */
   }
 }
 
-export async function loadHandle(key: string): Promise<FileSystemDirectoryHandle | null> {
+export function loadPath(which: 'base' | 'target'): string | null {
   try {
-    const db = await openDb();
-    const value = await new Promise<FileSystemDirectoryHandle | undefined>((resolve, reject) => {
-      const req = db.transaction(STORE).objectStore(STORE).get(key);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-    db.close();
-    return value ?? null;
+    return localStorage.getItem(PATH_KEY(which));
   } catch {
     return null;
   }
