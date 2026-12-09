@@ -52,6 +52,19 @@ npm run dist     # gera o .exe e o instalador em src-tauri/target/release
 
 A versão web (File System Access API no Chrome/Edge) ficou na `v0.1.0` (branch `main`).
 
+### Instalador pelo GitHub Actions
+
+O workflow `.github/workflows/build-windows.yml` (*Instalador Windows*) compila o app num Windows do GitHub, roda os testes e gera o instalador NSIS:
+
+- **Tag `v*`** (ex.: `v0.3.1`): cria a Release no GitHub com o `PocketVault_<versão>_x64-setup.exe` anexado. A tag precisa ser igual à versão do `src-tauri/tauri.conf.json`, senão o build para.
+- **Manual** (aba *Actions* → *Instalador Windows* → *Run workflow*): só compila e deixa o setup como artefato da execução.
+
+```powershell
+git push origin tauri
+git tag v0.3.1
+git push origin v0.3.1
+```
+
 ## Primeiro uso, passo a passo
 
 1. **Escolha a base** (ex.: `C:\EASYROMS`) na barra do topo. O app lê os sistemas e mostra uma sobreposição com o progresso enquanto isso. Da segunda vez em diante, a lista abre na hora a partir do cache.
