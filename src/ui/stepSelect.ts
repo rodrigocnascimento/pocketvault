@@ -5,13 +5,13 @@
 import type { App } from './app';
 import { h, setChildren, toast, select, numberInput } from './dom';
 import { VirtualList } from './virtualList';
-import { scanSystem, compareWithTarget, scanFromCache, fileHandleFor } from '../scan/scanner';
+import { scanSystem, compareWithTarget, scanFromCache, filePathFor } from '../scan/scanner';
 import type { Game, SystemScan } from '../scan/types';
 import { gameCopySize, mediaCategory, planFolderCopy, planGame, type MediaChoice } from '../queue/planner';
 import { gamelistForGames, regenerateDestination, removeFromDestination } from '../gamelist/writer';
 import { downloadText, fmtBytes, sleep } from '../util/format';
 import { deleteScanCache, diffSummary, loadScanCache, sameIndex, saveScanCache } from '../scan/scanCache';
-import { ensurePermission } from '../fs/access';
+import { fsb, tryGetDir } from '../fs/access';
 import type { MediaField } from '../xml/gamelist';
 
 type MediaFilter = 'all' | 'with' | 'without';
@@ -287,11 +287,7 @@ export function stepSelect(app: App) {
           // relido por outro caminho, ou a base foi trocada nesse meio-tempo
           if (app.scans.get(system) !== old || app.base !== baseAtStart) continue;
           if (sameIndex(old.record, fresh.record)) {
-            // nada mudou: mantém a lista (e a seleção) e só aproveita os handles
-            for (const [rel, info] of fresh.files) {
-              const o = old.files.get(rel);
-              if (o) o.handle = info.handle;
-            }
+            // nada mudou: mantém a lista (e a seleção)
             old.fromCache = false;
           } else {
             await compareWithTarget(fresh, await app.targetDirFor(system, false));
@@ -618,7 +614,7 @@ export function stepSelect(app: App) {
     const url = async (rel?: string) => {
       const info = rel ? scan.files.get(rel) : undefined;
       if (!info) return null;
-      const u = URL.createObjectURL(await (await fileHandleFor(scan, rel!)).getFile());
+      const u = URL.createObjectURL(new Blob([(await fsb().readBytes(filePathFor(scan, rel!))) as BlobPart], { type: mimeOf(rel!) }));
       urls.push(u);
       return u;
     };
@@ -754,7 +750,7 @@ export function stepSelect(app: App) {
     if (app.diskApi === false) {
       return setChildren(
         fSpaceBody,
-        h('p', { class: 'warn small' }, '⚠ Leitura automática indisponível: abra o app com "npm run dev" para ler o cartão sozinho. Por enquanto, informe à mão (obrigatório).'),
+        h('p', { class: 'warn small' }, '⚠ Não consegui listar os drives. Por enquanto, informe o espaço à mão (obrigatório).'),
         manualForm,
         h('p', { class: 'muted small' }, 'Veja no Explorador: botão direito em F:\\ → Propriedades. Durante a cópia o livre é estimado descontando o que já foi gravado.'),
       );
@@ -866,7 +862,6 @@ export function stepSelect(app: App) {
     if (!app.target) return;
     const sel = selectedItems();
     if (!sel.length) return;
-    if (app.settings.move && app.base && !(await ensurePermission(app.base, 'readwrite'))) return toast('Modo mover precisa de permissão de escrita na base.', 'error');
     const dry = app.settings.queue.dryRun;
     let added = 0;
     const bySys = groupBySystem(sel);
@@ -891,9 +886,9 @@ export function stepSelect(app: App) {
 
   async function copyWholeFolder(system: string) {
     if (!app.base || !app.target) return;
-    if (app.settings.move && !(await ensurePermission(app.base, 'readwrite'))) return toast('Modo mover precisa de permissão de escrita na base.', 'error');
     try {
-      const src = await app.base.getDirectoryHandle(system);
+      const src = await tryGetDir(app.base, system);
+      if (!src) throw new Error(`A pasta ${system} não existe na base.`);
       const dst = await app.targetDirFor(system, !app.settings.queue.dryRun);
       setStatus(`Listando ${system} para cópia completa…`);
       const added = app.queue.add([await planFolderCopy(src, dst, system, app.settings.move)]);
@@ -912,7 +907,6 @@ export function stepSelect(app: App) {
     if (!dst) return toast(`A pasta ${system} não existe no alvo.`, 'error');
     if (!confirm(`Recriar ${system}/gamelist.xml no alvo a partir dos jogos que existem lá?\n\n${app.settings.gamelist.backup ? 'O atual será salvo como gamelist.xml.bak.' : 'Sem backup (opção desligada).'}`)) return;
     try {
-      if (!(await ensurePermission(dst, 'readwrite'))) return;
       const r = await regenerateDestination(dst, system, app.scans.get(system) ?? null, { ...app.settings.gamelist, dryRun: false }, (m) => setStatus(`${system}: ${m}`));
       app.log(`gamelist.xml recriado em ${system}: ${r.total} jogo(s).`, 'ok');
       toast(`gamelist.xml de ${system} recriado (${r.total} jogos).`, 'ok');
@@ -1005,4 +999,11 @@ export function stepSelect(app: App) {
   rebuild(false);
 
   return { el: root, open };
+}
+
+/** Tipo do arquivo para a prévia (o WebView precisa dele para tocar vídeo). */
+function mimeOf(rel: string): string {
+  const ext = rel.slice(rel.lastIndexOf('.') + 1).toLowerCase();
+  const map: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml', mp4: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska', avi: 'video/x-msvideo', pdf: 'application/pdf' };
+  return map[ext] ?? 'application/octet-stream';
 }

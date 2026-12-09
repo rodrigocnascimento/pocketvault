@@ -1,6 +1,6 @@
 // Visão da pasta "base" (ex.: C:\EASYROMS) e comparação com a pasta "alvo" (ex.: F:\).
 
-import { listEntries } from '../fs/access';
+import { listEntries, type Dir } from '../fs/access';
 
 export interface BaseDir {
   name: string;
@@ -27,24 +27,24 @@ export interface BaseInfo {
 const TARGET_NOISE = new Set(['system volume information', '$recycle.bin', '.trashes', '.spotlight-v100', '.fseventsd']);
 
 export async function inspectBase(
-  base: FileSystemDirectoryHandle,
-  target: FileSystemDirectoryHandle | null,
+  base: Dir,
+  target: Dir | null,
 ): Promise<BaseInfo> {
   const baseEntries = await listEntries(base);
   const targetEntries = target ? (await listEntries(target)).filter((e) => !TARGET_NOISE.has(e.name.toLowerCase())) : [];
   const targetDirs = new Map(
-    targetEntries.filter((e) => e.kind === 'directory').map((e) => [e.name.toLowerCase(), e.handle as FileSystemDirectoryHandle]),
+    targetEntries.filter((e) => e.kind === 'directory').map((e) => [e.name.toLowerCase(), target!.child(e.name)]),
   );
 
   const dirs: BaseDir[] = [];
   for (const e of baseEntries) {
     if (e.kind !== 'directory' || TARGET_NOISE.has(e.name.toLowerCase())) continue;
-    const children = await listEntries(e.handle as FileSystemDirectoryHandle);
+    const children = await listEntries(base.child(e.name));
     const hasGamelist = children.some((c) => c.kind === 'file' && c.name.toLowerCase() === 'gamelist.xml');
     const hasFiles = children.some((c) => c.kind === 'file' && !c.name.startsWith('.'));
     const tdir = targetDirs.get(e.name.toLowerCase());
     let targetEntryCount = 0;
-    if (tdir) for await (const _ of tdir.keys()) targetEntryCount++;
+    if (tdir) targetEntryCount = (await listEntries(tdir).catch(() => [])).length;
     dirs.push({
       name: e.name,
       looksLikeSystem: hasGamelist || hasFiles,

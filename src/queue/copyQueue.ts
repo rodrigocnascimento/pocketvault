@@ -1,11 +1,11 @@
 // Fila de cópia sequencial e "gentil" com o cartão SD.
 // - Um arquivo por vez, um jogo por vez (ROM + mídias antes de avançar).
 // - Pausa entre arquivos/jogos, limite de velocidade opcional, leitura/escrita em blocos.
-// - Pausar / Retomar / Cancelar (AbortController). Cancelar descarta só o arquivo em andamento:
-//   createWritable() grava num arquivo temporário e só substitui o destino no close().
+// - Pausar / Retomar / Cancelar. Cada arquivo é copiado pelo backend (Rust) num temporário que
+//   só vira o arquivo final depois de completo: cancelar descarta só o arquivo em andamento.
 // - Verificação pós-cópia por tamanho em bytes.
 
-import { getFileHandle, removePath, tryGetFile } from '../fs/access';
+import { CANCELLED, fsb, removePath, statFile } from '../fs/access';
 import { sleep } from '../util/format';
 import type { CopyFileSpec, Job, JobStatus, LogLevel, QueueOptions, QueueState, QueueStats } from './types';
 import { DEFAULT_QUEUE_OPTIONS } from './types';
@@ -48,6 +48,9 @@ export class CopyQueue {
   private currentFileProgress?: number;
   private completedSinceFlush = 0;
   private consecutiveErrors = 0;
+  /** cópia em andamento no backend (0 = nenhuma) */
+  private currentToken = 0;
+  private static nextToken = 0;
 
   constructor(private events: QueueEvents = {}) {}
 
@@ -99,6 +102,7 @@ export class CopyQueue {
     this.paused = false;
     this.samples = [];
     this.consecutiveErrors = 0;
+    void fsb().copyPause(false).catch(() => {});
     this.setState('running');
     this.log(this.options.dryRun ? 'Dry-run iniciado: nada será gravado no destino.' : 'Fila iniciada.', 'info');
     try {
@@ -142,6 +146,7 @@ export class CopyQueue {
   pause() {
     if (this.state !== 'running') return;
     this.paused = true;
+    void fsb().copyPause(true).catch(() => {});
     this.setState('paused');
     this.log('Pausado (o bloco em andamento termina de ser gravado).', 'warn');
     void this.flush('pausa');
@@ -150,6 +155,7 @@ export class CopyQueue {
   resume() {
     if (this.state !== 'paused') return;
     this.paused = false;
+    void fsb().copyPause(false).catch(() => {});
     this.setState('running');
     this.log('Retomado.', 'info');
     this.resumeWaiters.splice(0).forEach((r) => r());
@@ -159,6 +165,8 @@ export class CopyQueue {
     if (this.state !== 'running' && this.state !== 'paused') return;
     this.setState('stopping');
     this.abort?.abort();
+    if (this.currentToken) void fsb().copyCancel(this.currentToken).catch(() => {});
+    void fsb().copyPause(false).catch(() => {});
     this.paused = false;
     this.resumeWaiters.splice(0).forEach((r) => r());
   }
@@ -280,64 +288,66 @@ export class CopyQueue {
     this.currentFileProgress = 0;
     const baseDone = job.bytesDone;
 
-    if (!spec.src) spec.src = await getFileHandle(job.srcRoot, spec.rel);
-    const file = await spec.src.getFile();
-    if (file.size !== spec.size) {
-      job.totalBytes += file.size - spec.size;
-      spec.size = file.size;
+    const src = await statFile(job.srcRoot, spec.rel);
+    if (!src) throw new Error(`Arquivo não encontrado na origem: ${spec.rel}`);
+    if (src.size !== spec.size) {
+      job.totalBytes += src.size - spec.size;
+      spec.size = src.size;
     }
 
-    const existing = job.dstRoot ? await tryGetFile(job.dstRoot, spec.rel) : null;
-    if (this.options.skipExisting && existing && existing.size === file.size) {
-      job.bytesDone = baseDone + file.size;
+    const existing = job.dstRoot ? await statFile(job.dstRoot, spec.rel) : null;
+    if (this.options.skipExisting && existing && existing.size === src.size) {
+      job.bytesDone = baseDone + src.size;
       this.emitStats();
       return 'skipped';
     }
 
     if (this.options.dryRun) {
-      job.bytesDone = baseDone + file.size;
+      job.bytesDone = baseDone + src.size;
       this.emitStats();
       return 'copied';
     }
 
     const dstRoot = job.dstRoot;
     if (!dstRoot) throw new Error('Pasta de destino indisponível');
-    const fh = await getFileHandle(dstRoot, spec.rel, true);
-    const writable = await fh.createWritable({ keepExistingData: false });
-    const chunk = Math.max(64 * 1024, Math.round(this.options.chunkMB * 1024 * 1024));
-    const limit = this.options.speedLimitMBs > 0 ? this.options.speedLimitMBs * 1024 * 1024 : 0;
-    const t0 = performance.now();
+    await this.gate();
+    const token = ++CopyQueue.nextToken;
+    this.currentToken = token;
+    const chunkBytes = Math.max(64 * 1024, Math.round(this.options.chunkMB * 1024 * 1024));
+    const limitBps = this.options.speedLimitMBs > 0 ? Math.round(this.options.speedLimitMBs * 1024 * 1024) : 0;
     let written = 0;
     try {
-      for (let offset = 0; offset < file.size; offset += chunk) {
-        await this.gate();
-        if (signal.aborted) throw new Cancelled();
-        const buf = await file.slice(offset, Math.min(offset + chunk, file.size)).arrayBuffer();
-        await writable.write(buf);
-        written += buf.byteLength;
-        job.bytesDone = baseDone + written;
-        this.doneBytesSession += buf.byteLength;
-        this.sample();
-        this.currentFileProgress = file.size ? written / file.size : 1;
-        this.emitStats();
-        if (limit) {
-          const expected = (written / limit) * 1000;
-          const elapsed = performance.now() - t0;
-          if (expected > elapsed) await sleep(expected - elapsed, signal);
-        }
-      }
-      await writable.close();
+      // o Rust grava num temporário (.pvpart), força para o disco e só então troca pelo nome final
+      await fsb().copyFile(job.srcRoot.join(spec.rel), dstRoot.join(spec.rel), {
+        token,
+        chunkBytes,
+        limitBps,
+        onProgress: (n) => {
+          const delta = n - written;
+          if (delta <= 0) return;
+          written = n;
+          job.bytesDone = baseDone + written;
+          this.doneBytesSession += delta;
+          this.sample();
+          this.currentFileProgress = src.size ? written / src.size : 1;
+          this.emitStats();
+        },
+      });
     } catch (e) {
-      await writable.abort().catch(() => {});
-      // se o arquivo não existia antes, remove o arquivo vazio criado por getFileHandle(create)
-      if (!existing) await removePath(dstRoot, spec.rel).catch(() => {});
+      if (signal.aborted || String((e as Error)?.message ?? e).includes(CANCELLED)) throw new Cancelled();
       throw e;
+    } finally {
+      this.currentToken = 0;
+    }
+    if (written < src.size) {
+      this.doneBytesSession += src.size - written;
+      job.bytesDone = baseDone + src.size;
     }
 
     if (this.options.verify) {
-      const out = await fh.getFile();
-      if (out.size !== file.size) {
-        throw new Error(`Verificação falhou em ${spec.rel}: destino ${out.size} bytes, origem ${file.size} bytes`);
+      const out = await statFile(dstRoot, spec.rel);
+      if (!out || out.size !== src.size) {
+        throw new Error(`Verificação falhou em ${spec.rel}: destino ${out?.size ?? 0} bytes, origem ${src.size} bytes`);
       }
     }
     return 'copied';

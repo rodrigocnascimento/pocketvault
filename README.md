@@ -9,7 +9,7 @@
   Copia jogos para o cartão SD <b>devagar, com segurança e com verificação</b>, e gera um <code>gamelist.xml</code> enxuto.
 </p>
 
-<p align="center"><code>v0.1.0</code></p>
+<p align="center"><code>v0.2.0</code> · app desktop para Windows (Tauri)</p>
 
 ---
 
@@ -17,7 +17,7 @@
 
 Quem tem um backup grande (ex.: `C:\EASYROMS`, com dezenas de milhares de jogos) e um cartão SD pequeno precisa escolher o que vai para o portátil. Copiar tudo pelo Explorador é lento de organizar, fácil de lotar o cartão e não deixa o `gamelist.xml` em ordem.
 
-O PocketVault é uma aplicação web que roda **no seu computador**. Nada vai para a internet. Com ele você:
+O PocketVault é um app desktop para Windows (feito com [Tauri](https://tauri.app)): a interface é web, e todo o trabalho de disco é feito em Rust. Nada vai para a internet. Com ele você:
 
 - navega pelo backup inteiro com busca, filtros por sistema e prévia de capa, vídeo e sinopse;
 - escolhe jogos soltos, vários de uma vez ou pastas inteiras;
@@ -27,27 +27,37 @@ O PocketVault é uma aplicação web que roda **no seu computador**. Nada vai pa
 
 ## Requisitos
 
-- **Node.js 20 ou mais novo** (testado com o 22).
-- **Google Chrome ou Microsoft Edge** no computador. Firefox e Safari não têm a File System Access API, que o app usa para ler e gravar pastas.
+Para **usar**: Windows 10/11 com o WebView2 (já vem no Windows 11; o instalador baixa se faltar).
+
+Para **desenvolver**:
+
+- **Node.js 20 ou mais novo**.
+- **Rust** estável (`rustup`, alvo `x86_64-pc-windows-msvc`).
+- **Visual Studio Build Tools** com "Desenvolvimento para desktop com C++" (MSVC + Windows SDK).
 
 ## Como rodar
 
-```bash
+```powershell
 npm install
-npm run dev      # abre http://localhost:5173
+npm run app      # abre o app em modo desenvolvimento (Vite + janela Tauri)
+npm run dist     # gera o .exe e o instalador em src-tauri/target/release
 ```
 
 | Comando | O que faz |
 | --- | --- |
-| `npm run dev` | sobe o app e a mini API de disco (use sempre este para copiar) |
-| `npm test` | testes de XML, varredura, fila, cache e espaço |
-| `npm run typecheck` | confere os tipos do app e do servidor |
-| `npm run build` | gera `dist/` (sem a API de disco, o espaço vira manual) |
+| `npm run app` | abre o app desktop em modo dev, com recarga automática do front |
+| `npm run dist` | build de release: `src-tauri/target/release/pocketvault.exe` e o instalador NSIS em `src-tauri/target/release/bundle/nsis/` |
+| `npm test` | testes de XML, varredura, fila, cache e espaço (FS simulado em memória) |
+| `npm run typecheck` | confere os tipos do front |
+
+A versão web (File System Access API no Chrome/Edge) ficou na `v0.1.0` (branch `main`).
 
 ## Primeiro uso, passo a passo
 
 1. **Escolha a base** (ex.: `C:\EASYROMS`) na barra do topo. O app lê os sistemas e mostra uma sobreposição com o progresso enquanto isso. Da segunda vez em diante, a lista abre na hora a partir do cache.
-2. **Escolha o alvo** (ex.: `F:\`, o cartão do R36S). O app descobre sozinho qual drive é e lê a capacidade e o espaço livre.
+2. **Escolha o alvo** (ex.: `F:\`, o cartão do R36S). O drive sai do próprio caminho, e o app lê a capacidade e o espaço livre.
+
+As pastas abrem pelo seletor nativo do Windows e ficam lembradas: na próxima vez o app já abre com a base e o alvo de antes (se o cartão não estiver inserido, use *↺ Reabrir* depois).
 3. Em **🗂 Estrutura de pastas** dá para ver o que existe na base e falta no alvo, e criar as pastas que faltam.
 4. **Selecione os jogos** na aba *1. Pastas e jogos*: busca, pills por sistema, filtros de mídia e do que já está no alvo. Clique para ver os detalhes. Use a checkbox, Shift+clique para um intervalo, ou ↑/↓ e espaço. O rodapé mostra o tamanho da seleção e quanto sobra no cartão.
 5. Clique em **Adicionar à fila de cópia →** e vá para a aba *2. Fila & gamelist.xml*.
@@ -73,22 +83,22 @@ npm run dev      # abre http://localhost:5173
 
 - Um arquivo por vez, um jogo por vez: ROM e faixas primeiro, mídias depois. O `.cue`/`.m3u` entra por último, para o jogo só "aparecer" quando estiver completo.
 - Cada arquivo é verificado pelo tamanho em bytes. Em caso de erro, o app tenta de novo uma vez.
-- O Chrome grava num arquivo temporário (`.crswap`) e só troca no final, então cancelar nunca deixa um arquivo pela metade.
+- Cada arquivo é gravado num temporário (`nome.pvpart`), forçado para o disco (`fsync`) e só então renomeado para o nome final. Cancelar ou fechar no meio nunca deixa um arquivo pela metade com o nome real.
 - A fila pausa sozinha se o disco encher, se acontecerem 3 erros seguidos (ex.: cartão removido) ou se o próximo jogo não couber.
 - **Modo mover**: apaga da base só depois de verificar a cópia. Ele nunca volta ligado sozinho.
 
 ### Espaço do cartão (obrigatório)
 
-O navegador não informa o espaço livre de um drive. Por isso o `npm run dev` sobe junto uma **mini API local** (`server/diskApi.ts`), que só lê e só responde a `localhost`, e usa `fs.statfs` para ler capacidade e espaço livre.
+O Rust lê capacidade e espaço livre direto do Windows (`GetDiskFreeSpaceExW`), junto com rótulo e tipo de cada drive.
 
-- Ao escolher o alvo, o app grava um marcador vazio (`.r36mgr-probe-…`), pergunta à API em qual drive ele está e apaga o marcador. Assim descobre que o alvo é `F:\`. Se não achar, escolha o drive na lista em **Espaço**.
+- O drive do alvo vem do caminho escolhido (`F:\psx` → `F:\`). Se não der, escolha o drive na lista em **Espaço**.
 - **A cópia não começa** sem o espaço conhecido, nem se a fila não couber em *livre − reserva* (10% por padrão).
 - Antes de **cada jogo**, o espaço livre é relido. Se o próximo não couber ou o cartão sumir, a fila pausa.
-- Sem a API (ex.: `dist/` estático), aparece o modo manual como reserva.
+- Se a listagem de drives falhar, aparece o modo manual como reserva.
 
 ### Cache da base
 
-A primeira leitura é lenta porque o navegador abre arquivo por arquivo para saber o tamanho. Depois disso, o índice de cada sistema (nomes, tamanhos, `gamelist.xml` e `.cue/.m3u/.gdi`) fica no IndexedDB do navegador.
+A varredura é feita em Rust, que já traz os tamanhos junto com a listagem. Depois da primeira leitura, o índice de cada sistema (nomes, tamanhos, `gamelist.xml` e `.cue/.m3u/.gdi`) fica no IndexedDB do app.
 
 - Nas próximas vezes, a lista abre direto do cache, e cada sistema é conferido com o disco em segundo plano (*↻ Conferindo mudanças na base…*). A conferência só lista nomes e lê só o que é novo. A lista se atualiza sozinha e a seleção é mantida.
 - **Mais ações → Reler a base inteira** ignora o cache. Trocar de pasta base apaga o cache antigo.
@@ -112,26 +122,30 @@ A primeira leitura é lenta porque o navegador abre arquivo por arquivo para sab
 - Subpastas com cara de jogo (ex.: DOS/ScummVM, com `.exe` e arquivos de dados) aparecem como **pasta-jogo** (📁) e são copiadas inteiras.
 - Pastas de dados de emulador (`fbneo`, `mame2010`, `cfg`, `nvram`, `ppsspp`...) e pastas de mídia (`images`, `boxart`, `media`...) não entram como jogos.
 
-## Limitações do navegador
+## Observações
 
-- **Raiz do drive**: para `F:\`, o navegador entrega só `\` como nome. O app mostra "Raiz de um drive", e você pode dar um apelido em *Estrutura de pastas*. Algumas versões do Chrome recusam a raiz de um drive; nesse caso, escolha uma subpasta ou a pasta do sistema (ex.: `F:\psx`).
-- **Permissões**: a base pede leitura. O alvo (e a base, no modo mover) pede leitura e escrita. O app guarda as pastas e oferece *↺ Reabrir*, mas o navegador pede confirmação de novo a cada sessão.
-- **Velocidade**: a cópia passa pelo navegador, que é mais lento que o Explorador. Isso combina com a ideia de ir devagar e com segurança.
-- Não feche a aba durante a cópia (o app avisa).
+- O app nunca apaga a raiz de um drive nem uma pasta de primeiro nível inteira (proteção no Rust).
+- Fechar a janela durante a cópia pede confirmação.
+- Sobras `.pvpart` de uma queda de energia são ignoradas na leitura e sobrescritas na próxima cópia.
 
 ## Estrutura do projeto
 
 ```
-server/
-  diskApi.ts              # mini API de disco (plugin do Vite): drives, espaço livre, localizar o alvo
+src-tauri/
+  tauri.conf.json         # janela, CSP, instalador NSIS
+  capabilities/           # permissões do front (diálogo nativo, janela)
+  src/lib.rs              # registro dos comandos
+  src/drives.rs           # drives do Windows: rótulo, tipo, capacidade, livre
+  src/fsops.rs            # listar/varrer, ler/gravar (atômico), apagar com proteção, cópia em blocos com pausa/cancelamento/limite
 src/
   main.ts                 # monta a interface (2 abas)
   styles.css              # tema escuro
   util/format.ts          # bytes, duração, caminhos, nome limpo, sleep, mapLimit
   fs/
-    access.ts             # File System Access: picker, permissões, walk, ler/gravar/remover
-    disk.ts               # cliente da API de disco
-    handleStore.ts        # IndexedDB: pastas salvas ("Reabrir") + banco do cache
+    access.ts             # contrato do backend de arquivos + Dir (caminho real) e helpers
+    tauriBackend.ts       # backend real: chama os comandos Rust
+    disk.ts               # drives e espaço livre (Rust)
+    handleStore.ts        # caminhos lembrados + banco do cache (IndexedDB)
   xml/gamelist.ts         # parse/serialização do gamelist.xml, escape, caminhos
   scan/
     build.ts              # monta a lista de jogos (companheiros, mídia, categorias, pasta-jogo), função pura
@@ -144,14 +158,15 @@ src/
   gamelist/writer.ts      # mescla/recria gamelist.xml no alvo, backup, gamelist.db
   ui/
     app.ts                # estado central, configurações, espaço em disco
-    foldersBar.ts         # barra de pastas + estrutura de diretórios
+    foldersBar.ts         # barra de pastas (seletor nativo) + estrutura de diretórios
     stepSelect.ts         # lista + inspetor + rodapé + leitura/cache
     stepQueue.ts          # fila: controles, jobs, abas Ritmo/gamelist/Log
 public/                   # ícone, favicon e nome (SVG)
 docs/                     # logo
-tests/                    # vitest + jsdom com sistema de arquivos simulado em memória
+tests/                    # vitest + jsdom com backend de arquivos simulado em memória
 ```
 
 ## Versões
 
-- **0.1.0**: primeira versão. Seleção com busca e inspetor, fila de cópia controlada, gamelist enxuto, leitura automática do espaço do cartão, cache da base.
+- **0.2.0**: app desktop com Tauri. Seletor de pastas nativo com caminhos reais lembrados, varredura, cópia e verificação em Rust, espaço livre lido direto do Windows, sem servidor Node.
+- **0.1.0**: primeira versão (web, Chrome/Edge). Seleção com busca e inspetor, fila de cópia controlada, gamelist enxuto, leitura automática do espaço do cartão, cache da base.

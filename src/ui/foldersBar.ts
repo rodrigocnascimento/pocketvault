@@ -4,8 +4,9 @@
 import { isDriveRoot, type App } from './app';
 import { h, setChildren, toast } from './dom';
 import { bindCacheToBase } from '../scan/scanCache';
-import { ensurePermission, isSupported, pickDirectory, unsupportedMessage, hasPermission } from '../fs/access';
-import { loadHandle, saveHandle } from '../fs/handleStore';
+import { open } from '@tauri-apps/plugin-dialog';
+import { Dir, ensureDir, fsb } from '../fs/access';
+import { loadPath, savePath } from '../fs/handleStore';
 import { inspectBase, type BaseDir } from '../scan/base';
 
 export function foldersBar(app: App, onBaseReady: () => void) {
@@ -17,7 +18,6 @@ export function foldersBar(app: App, onBaseReady: () => void) {
   const el = h(
     'div',
     { class: 'foldersbar' },
-    !isSupported() ? h('div', { class: 'banner error' }, unsupportedMessage()) : '',
     h('div', { class: 'fb-row' }, baseSlot, h('span', { class: 'fb-arrow' }, '→'), targetSlot, h('span', { class: 'spacer' }), structPop),
   );
 
@@ -27,29 +27,40 @@ export function foldersBar(app: App, onBaseReady: () => void) {
 
   // ---------------------------------------------------------------- escolher pastas
 
-  const modeFor = (which: 'base' | 'target') => (which === 'target' || app.settings.move ? 'readwrite' : 'read');
+  async function exists(path: string): Promise<boolean> {
+    return !!(await fsb().stat(path).catch(() => null))?.isDir;
+  }
 
   async function choose(which: 'base' | 'target') {
     try {
-      const mode = modeFor(which);
-      const handle = await pickDirectory(which === 'base' ? 'r36s-base' : 'r36s-target', mode);
-      if (!handle) return;
-      if (!(await ensurePermission(handle, mode))) return toast('Permissão negada. Sem ela não dá para ' + (mode === 'readwrite' ? 'gravar.' : 'ler.'), 'error');
-      await saveHandle(which, handle);
-      await setFolder(which, handle);
+      const current = which === 'base' ? app.base : app.target;
+      const picked = await open({
+        directory: true,
+        multiple: false,
+        title: which === 'base' ? 'Escolha a pasta base (origem das ROMs)' : 'Escolha o alvo (cartão SD ou pasta de destino)',
+        defaultPath: current?.path ?? loadPath(which) ?? undefined,
+      });
+      if (typeof picked !== 'string' || !picked) return; // cancelou
+      savePath(which, picked);
+      await setFolder(which, new Dir(picked));
     } catch (e) {
-      toast((e as Error).message, 'error');
+      toast((e as Error).message ?? String(e), 'error');
     }
   }
 
-  async function reopen(which: 'base' | 'target') {
-    const handle = await loadHandle(which);
-    if (!handle) return;
-    if (!(await ensurePermission(handle, modeFor(which)))) return toast('Permissão negada.', 'error');
-    await setFolder(which, handle);
+  /** Abre a pasta lembrada; `quiet` = na abertura do app, sem avisos se não existir. */
+  async function reopen(which: 'base' | 'target', quiet = false): Promise<boolean> {
+    const path = loadPath(which);
+    if (!path) return false;
+    if (!(await exists(path))) {
+      if (!quiet) toast(`Não encontrei ${path}${which === 'target' ? ' (cartão inserido?)' : ''}.`, 'error');
+      return false;
+    }
+    await setFolder(which, new Dir(path));
+    return true;
   }
 
-  async function setFolder(which: 'base' | 'target', handle: FileSystemDirectoryHandle) {
+  async function setFolder(which: 'base' | 'target', handle: Dir) {
     if (which === 'base') {
       await bindCacheToBase(handle);
       app.base = handle;
@@ -83,8 +94,7 @@ export function foldersBar(app: App, onBaseReady: () => void) {
   async function slot(which: 'base' | 'target') {
     const handle = which === 'base' ? app.base : app.target;
     const box = which === 'base' ? baseSlot : targetSlot;
-    const saved = handle ? null : await loadHandle(which);
-    const writable = handle ? await hasPermission(handle, 'readwrite') : false;
+    const saved = handle ? null : loadPath(which);
     const info = app.baseInfo;
     let detail = '';
     if (handle && info && which === 'base') detail = app.mode === 'single' ? 'pasta de um sistema' : `${info.dirs.filter((d) => d.looksLikeSystem && d.entryCount > 0).length} sistemas`;
@@ -97,16 +107,16 @@ export function foldersBar(app: App, onBaseReady: () => void) {
         { class: 'fs-text' },
         h('span', { class: 'fs-label' }, which === 'base' ? 'Base · origem' : 'Alvo · destino'),
         handle
-          ? h('span', { class: 'fs-name', title: handle.name }, app.displayName(which), h('span', { class: 'muted small' }, ` ${detail}${writable && which === 'base' ? '' : ''}`))
+          ? h('span', { class: 'fs-name', title: handle.path }, app.displayName(which), h('span', { class: 'muted small' }, ` ${detail}`))
           : h('span', { class: 'fs-name muted' }, which === 'base' ? 'nenhuma (ex.: C:\\EASYROMS)' : 'nenhum (ex.: F:\\)'),
       ),
-      h('button', { class: handle ? 'small' : 'primary small', onclick: () => choose(which), disabled: !isSupported() }, handle ? 'Trocar' : 'Escolher…'),
+      h('button', { class: handle ? 'small' : 'primary small', onclick: () => choose(which) }, handle ? 'Trocar' : 'Escolher…'),
       saved
         ? h(
             'button',
             {
               class: 'ghost small reopen',
-              title: `Reabrir "${saved.name}"`,
+              title: `Reabrir "${saved}"`,
               onclick: async (e: Event) => {
                 const btn = e.currentTarget as HTMLButtonElement;
                 if (btn.classList.contains('busy')) return;
@@ -170,7 +180,8 @@ export function foldersBar(app: App, onBaseReady: () => void) {
       });
       return i;
     };
-    const needLabel = (app.base && isDriveRoot(app.base)) || (app.target && isDriveRoot(app.target));
+    // com caminhos reais o nome já aparece completo; apelido só é útil para identificar o cartão
+    const needLabel = !!app.target && isDriveRoot(app.target);
 
     setChildren(
       structBody,
@@ -200,8 +211,8 @@ export function foldersBar(app: App, onBaseReady: () => void) {
         ? h(
             'div',
             { class: 'labels' },
-            h('div', { class: 'muted small' }, 'O navegador mostra a raiz de um drive só como "\\". Dê apelidos para reconhecer:'),
-            h('div', { class: 'row' }, app.base ? h('label', { class: 'inline small' }, 'Base', labelInput('base')) : '', app.target ? h('label', { class: 'inline small' }, 'Alvo', labelInput('target')) : ''),
+            h('div', { class: 'muted small' }, 'Apelido opcional para reconhecer o cartão (ex.: "F:\ cartão 128 GB"):'),
+            h('div', { class: 'row' }, h('label', { class: 'inline small' }, 'Alvo', labelInput('target'))),
           )
         : '',
     );
@@ -228,7 +239,7 @@ export function foldersBar(app: App, onBaseReady: () => void) {
   async function createDirs(dirs: BaseDir[]) {
     if (!app.target || !dirs.length) return;
     try {
-      for (const d of dirs) await app.target.getDirectoryHandle(d.name, { create: true });
+      for (const d of dirs) await ensureDir(app.target, d.name);
       app.log(`Criadas ${dirs.length} pasta(s) no alvo: ${dirs.map((d) => d.name).join(', ')}`, 'ok');
       toast(`${dirs.length} pasta(s) criadas no alvo.`, 'ok');
       await refresh();
@@ -246,5 +257,11 @@ export function foldersBar(app: App, onBaseReady: () => void) {
   app.on('folders', render);
   app.on('queueState', () => app.queue.state === 'finished' && app.base && void refresh());
   render();
+
+  // reabre sozinho as últimas pastas (alvo primeiro, para a base já comparar com ele)
+  void (async () => {
+    await reopen('target', true).catch(() => false);
+    await reopen('base', true).catch(() => false);
+  })();
   return { el, choose };
 }

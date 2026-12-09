@@ -1,10 +1,16 @@
 import './styles.css';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { ask } from '@tauri-apps/plugin-dialog';
+import { setBackend } from './fs/access';
+import { tauriBackend } from './fs/tauriBackend';
 import { App } from './ui/app';
 import { h } from './ui/dom';
 import { foldersBar } from './ui/foldersBar';
 import { stepSelect } from './ui/stepSelect';
 import { stepQueue } from './ui/stepQueue';
 import { fmtBytes } from './util/format';
+
+setBackend(tauriBackend);
 
 const app = new App();
 const select = stepSelect(app);
@@ -65,10 +71,12 @@ app.on('settings', renderStatus);
 renderTabs();
 renderStatus();
 
-// Evita fechar a aba no meio de uma cópia
-window.addEventListener('beforeunload', (e) => {
-  if (app.queue.state === 'running' || app.queue.state === 'paused') {
-    e.preventDefault();
-    e.returnValue = '';
-  }
+// Evita fechar a janela no meio de uma cópia
+void getCurrentWindow().onCloseRequested(async (e) => {
+  if (app.queue.state !== 'running' && app.queue.state !== 'paused') return;
+  const ok = await ask('Há uma cópia em andamento. Fechar agora cancela o arquivo atual (o que já foi verificado fica no cartão). Fechar mesmo assim?', {
+    title: 'PocketVault',
+    kind: 'warning',
+  });
+  if (!ok) e.preventDefault();
 });

@@ -1,3 +1,4 @@
+import type { Dir } from '../fs/access';
 import type { Game } from '../scan/types';
 import type { MediaField } from '../xml/gamelist';
 
@@ -7,8 +8,6 @@ export interface CopyFileSpec {
   /** caminho relativo à pasta do sistema (igual na origem e no destino) */
   rel: string;
   size: number;
-  /** ausente quando o jogo veio do cache: resolvido por caminho a partir de job.srcRoot */
-  src?: FileSystemFileHandle;
   /** campo de mídia, se for mídia */
   mediaField?: MediaField;
 }
@@ -19,9 +18,9 @@ export interface Job {
   label: string;
   /** chave do sistema (nome da pasta) — agrupa a escrita do gamelist */
   system: string;
-  srcRoot: FileSystemDirectoryHandle;
+  srcRoot: Dir;
   /** null só em dry-run quando a pasta ainda não existe no alvo */
-  dstRoot: FileSystemDirectoryHandle | null;
+  dstRoot: Dir | null;
   files: CopyFileSpec[];
   game?: Game;
   status: JobStatus;

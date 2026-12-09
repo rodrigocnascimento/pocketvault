@@ -1,6 +1,6 @@
-// Varredura de uma pasta de sistema via File System Access API + comparação com o destino.
+// Varredura de uma pasta de sistema + comparação com o destino.
 
-import { walk, type FileInfo, listEntries, getFileHandle } from '../fs/access';
+import { walk, type Dir, type FileInfo, listEntries, statFile, fsb } from '../fs/access';
 import { CACHE_VERSION, type ScanCacheRecord } from './scanCache';
 import { extOf, mapLimit } from '../util/format';
 import { buildGames, isMediaDir } from './build';
@@ -12,7 +12,7 @@ export interface ScanProgress {
 }
 
 export async function scanSystem(
-  dir: FileSystemDirectoryHandle,
+  dir: Dir,
   system: string,
   onProgress?: (p: ScanProgress) => void,
   signal?: AbortSignal,
@@ -23,7 +23,6 @@ export async function scanSystem(
   const knownSizes = cache ? new Map(cache.files) : undefined;
   const { files, dirs } = await walk(dir, {
     signal,
-    knownSizes,
     onProgress: (count) => onProgress?.({ phase: knownSizes ? 'Conferindo arquivos' : 'Lendo tamanhos', count }),
   });
 
@@ -39,9 +38,11 @@ export async function scanSystem(
   let gamelistXml: string | null = null;
   let gamelistStamp: string | null = null;
   if (gamelistRel) {
-    const gf = await fileMap.get(gamelistRel)!.handle!.getFile();
-    gamelistStamp = `${gamelistRel}|${gf.size}|${gf.lastModified}`;
-    gamelistXml = cache && cache.gamelistStamp === gamelistStamp ? cache.gamelistXml : await gf.text();
+    const gf = await statFile(dir, gamelistRel);
+    if (gf) {
+      gamelistStamp = `${gamelistRel}|${gf.size}|${gf.mtime}`;
+      gamelistXml = cache && cache.gamelistStamp === gamelistStamp ? cache.gamelistXml : await fsb().readText(dir.join(gamelistRel));
+    }
   }
 
   // descritores (.cue/.m3u/.gdi) fora das pastas de mídia — arquivos pequenos
@@ -62,7 +63,7 @@ export async function scanSystem(
       return;
     }
     try {
-      descriptors.set(f.rel, await (await f.handle!.getFile()).text());
+      descriptors.set(f.rel, await fsb().readText(dir.join(f.rel)));
     } catch {
       /* ignora */
     }
@@ -84,7 +85,7 @@ export async function scanSystem(
 }
 
 /** Monta a lista de jogos direto do cache, sem tocar no disco. */
-export function scanFromCache(dir: FileSystemDirectoryHandle, record: ScanCacheRecord): SystemScan {
+export function scanFromCache(dir: Dir, record: ScanCacheRecord): SystemScan {
   const fileMap = new Map<string, FileInfo>();
   const lowerIndex = new Map<string, string>();
   for (const [rel, size] of record.files) {
@@ -95,7 +96,7 @@ export function scanFromCache(dir: FileSystemDirectoryHandle, record: ScanCacheR
   return fromRecord(dir, record, fileMap, lowerIndex);
 }
 
-function fromRecord(dir: FileSystemDirectoryHandle, record: ScanCacheRecord, fileMap: Map<string, FileInfo>, lowerIndex: Map<string, string>): SystemScan {
+function fromRecord(dir: Dir, record: ScanCacheRecord, fileMap: Map<string, FileInfo>, lowerIndex: Map<string, string>): SystemScan {
   const built = buildGames({
     system: record.system,
     files: record.files.map(([rel, size]) => ({ rel, size })),
@@ -120,13 +121,9 @@ function fromRecord(dir: FileSystemDirectoryHandle, record: ScanCacheRecord, fil
   };
 }
 
-/** Handle de um arquivo da varredura (resolve pelo caminho se veio do cache). */
-export async function fileHandleFor(scan: SystemScan, rel: string): Promise<FileSystemFileHandle> {
-  const info = scan.files.get(rel);
-  if (info?.handle) return info.handle;
-  const h = await getFileHandle(scan.dir, rel);
-  if (info) info.handle = h;
-  return h;
+/** Caminho absoluto de um arquivo da varredura. */
+export function filePathFor(scan: SystemScan, rel: string): string {
+  return scan.dir.join(rel);
 }
 
 /**
@@ -134,13 +131,13 @@ export async function fileHandleFor(scan: SystemScan, rel: string): Promise<File
  * sem varrer a mídia — rápido mesmo com milhares de jogos.
  * 'diff' = existe no destino mas com tamanho diferente (cópia incompleta?).
  */
-export async function compareWithTarget(scan: SystemScan, dst: FileSystemDirectoryHandle | null): Promise<void> {
+export async function compareWithTarget(scan: SystemScan, dst: Dir | null): Promise<void> {
   const games = scan.games;
   if (!dst) {
     for (const g of games) g.target = 'no';
     return;
   }
-  const top = new Map<string, { kind: 'file' | 'directory'; handle: FileSystemHandle }>();
+  const top = new Map<string, { kind: 'file' | 'directory'; size: number }>();
   for (const e of await listEntries(dst)) top.set(e.name.toLowerCase(), e);
 
   await mapLimit(games, 24, async (g) => {
@@ -149,20 +146,14 @@ export async function compareWithTarget(scan: SystemScan, dst: FileSystemDirecto
       if (g.kind === 'folder') {
         status = top.get(g.rel.toLowerCase())?.kind === 'directory' ? 'yes' : 'no';
       } else {
-        let fh: FileSystemFileHandle | null = null;
+        let size: number | null = null;
         if (!g.rel.includes('/')) {
           const e = top.get(g.rel.toLowerCase());
-          if (e?.kind === 'file') fh = e.handle as FileSystemFileHandle;
+          if (e?.kind === 'file') size = e.size;
         } else {
-          const segs = g.rel.split('/');
-          let d = dst;
-          for (const s of segs.slice(0, -1)) d = await d.getDirectoryHandle(s);
-          fh = await d.getFileHandle(segs[segs.length - 1]);
+          size = (await statFile(dst, g.rel))?.size ?? null;
         }
-        if (fh) {
-          const size = (await fh.getFile()).size;
-          status = size === (scan.files.get(g.rel)?.size ?? size) ? 'yes' : 'diff';
-        }
+        if (size !== null) status = size === (scan.files.get(g.rel)?.size ?? size) ? 'yes' : 'diff';
       }
     } catch {
       status = 'no';
