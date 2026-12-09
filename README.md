@@ -9,7 +9,7 @@
   Copia jogos para o cartão SD <b>devagar, com segurança e com verificação</b>, e gera um <code>gamelist.xml</code> enxuto.
 </p>
 
-<p align="center"><code>v0.3.0</code> · app desktop para Windows (Tauri)</p>
+<p align="center"><code>v0.3.1</code> · app desktop para Windows (Tauri)</p>
 
 ---
 
@@ -59,7 +59,7 @@ A versão web (File System Access API no Chrome/Edge) ficou na `v0.1.0` (branch 
 
    As pastas abrem pelo seletor nativo do Windows e ficam lembradas: na próxima vez o app já abre com a base e o alvo de antes (se o cartão não estiver inserido, use *↺ Reabrir* depois).
 3. Em **🗂 Estrutura** dá para ver o que existe na base e falta no alvo, e criar as pastas que faltam.
-4. **Selecione os jogos** na aba *1. Pastas e jogos*. Ela tem três colunas: à esquerda os **sistemas** (com busca *Filtrar console…*; os menos comuns ficam em *+ Outros sistemas*), no centro a busca, os filtros de mídia e do que já está no alvo e a lista de jogos, e à direita o **preview** do jogo clicado (capa, vídeo, tamanho por tipo de arquivo, sinopse e a entrada que vai para o gamelist.xml). A barra de base e alvo pode ser recolhida no ▴ para sobrar mais altura para a lista. Use a checkbox, Shift+clique para um intervalo, ou ↑/↓ e espaço. O rodapé mostra o tamanho da seleção e quanto sobra no cartão.
+4. **Selecione os jogos** na aba *1. Pastas e jogos*. Ela tem três colunas: à esquerda os **sistemas** (com busca *Filtrar console…*; os menos comuns ficam em *+ Outros sistemas*; clique na ★ ao passar o mouse para fixar um console nos **Favoritos**, no topo da lista), no centro a busca, os filtros de mídia e do que já está no alvo e a lista de jogos, e à direita o **preview** do jogo clicado (capa, vídeo, tamanho por tipo de arquivo, sinopse e a entrada que vai para o gamelist.xml). A barra de base e alvo pode ser recolhida no ▴ para sobrar mais altura para a lista. Use a checkbox, Shift+clique para um intervalo, ou ↑/↓ e espaço. O rodapé mostra o tamanho da seleção e quanto sobra no cartão.
 5. Clique em **Adicionar à fila de cópia →** e vá para a aba *2. Fila & gamelist.xml*.
 6. Ajuste o ritmo se quiser e clique em **▶ Iniciar cópia**. Para testar sem gravar nada, ligue o **dry-run**.
 7. Ao terminar, pausar ou cancelar, o `gamelist.xml` de cada sistema é mesclado no cartão.
@@ -253,6 +253,7 @@ tests/                    # vitest + jsdom com backend de arquivos simulado em m
 
 ## Versões
 
+- **0.3.1**: favoritos na barra de sistemas (★, ficam no topo e são lembrados) e preview 25% mais largo, com capa e vídeo maiores.
 - **0.3.0**: nova tela *1. Pastas e jogos* em três colunas. As pills de sistema viraram uma barra lateral com ícones por tipo de console, nome amigável, contador e filtro; a lista de jogos usa a altura toda; o preview mostra o tamanho por tipo (ROM, capa, vídeo, logo) e a entrada do gamelist.xml. A barra de base e alvo pode ser recolhida.
 - **0.2.4**: ajuda ganha a aba *Ritmo e segurança*, com cada opção da fila, valores para cartão frágil e riscos (em destaque o modo MOVER).
 - **0.2.3**: ajuda ganha as abas *Comandos* (todos os itens de Mais ações, com quando usar e riscos) e *gamelist.xml*; "Baixar gamelist" usa o "Salvar como" do Windows.

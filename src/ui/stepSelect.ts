@@ -431,7 +431,7 @@ export function stepSelect(app: App) {
         sort,
         (v) => ((sort = v as Sort), rebuild(false)),
       ),
-      h('label', { class: 'switch' }, onlyCb, h('span', null, 'Apenas selecionados')),
+      h('label', { class: 'switch' }, onlyCb, h('span', null, 'Só selecionados')),
     );
   }
 
@@ -448,6 +448,20 @@ export function stepSelect(app: App) {
     sel: HTMLElement;
   }
   const sysEls = new Map<string, SysEl>();
+  // favoritos: lembrados entre aberturas, ficam numa seção no topo
+  const FAV_KEY = 'pocketvault:favsystems';
+  const favs = new Set<string>((() => {
+    try {
+      return JSON.parse(localStorage.getItem(FAV_KEY) ?? '[]') as string[];
+    } catch {
+      return [];
+    }
+  })());
+  function toggleFav(value: string) {
+    favs.has(value) ? favs.delete(value) : favs.add(value);
+    localStorage.setItem(FAV_KEY, JSON.stringify([...favs]));
+    renderSidebarNow();
+  }
 
   sysQueryInput.addEventListener('input', () => {
     sysQuery = sysQueryInput.value.trim().toLowerCase();
@@ -463,6 +477,21 @@ export function stepSelect(app: App) {
     const lbl = isAll ? { name: 'Todos', slug: null } : systemLabel(value);
     const n = h('span', { class: 'si-n' });
     const sel = h('span', { class: 'si-sel' });
+    const star = isAll
+      ? ''
+      : h(
+          'span',
+          {
+            class: 'si-star',
+            role: 'button',
+            title: 'Favoritar',
+            onclick: (e: Event) => {
+              e.stopPropagation();
+              toggleFav(value);
+            },
+          },
+          '★',
+        );
     const el = h(
       'button',
       { class: 'sys-item', title: isAll ? 'Todos os sistemas' : value, onclick: () => setSystem(value) },
@@ -470,6 +499,7 @@ export function stepSelect(app: App) {
       h('span', { class: 'si-name' }, lbl.name, lbl.slug ? h('span', { class: 'si-slug' }, ` (${lbl.slug})`) : ''),
       sel,
       n,
+      star,
     ) as HTMLButtonElement;
     e = { el, n, sel };
     sysEls.set(value, e);
@@ -479,6 +509,10 @@ export function stepSelect(app: App) {
   function paintSys(value: string, count: number | undefined, busy: boolean, partial: boolean, selected: number) {
     const e = sysEl(value);
     e.el.classList.toggle('on', systemFilter === value);
+    const fav = favs.has(value);
+    e.el.classList.toggle('fav', fav);
+    const st = e.el.querySelector('.si-star') as HTMLElement | null;
+    if (st) st.title = fav ? 'Tirar dos favoritos' : 'Favoritar (fica no topo)';
     e.n.textContent = count !== undefined ? count.toLocaleString('pt-BR') : busy ? '…' : '';
     e.n.classList.toggle('partial', partial);
     e.sel.textContent = selected ? `✓${selected.toLocaleString('pt-BR')}` : '';
@@ -517,11 +551,13 @@ export function stepSelect(app: App) {
     };
     const rank = (s: string) => (NON_GAME_DIRS.has(s.toLowerCase()) ? -1 : (entries.get(s) ?? 0));
     const ranked = [...vis].sort((a, b) => pop(a) - pop(b) || rank(b) - rank(a) || NAME_COLLATOR.compare(a, b));
-    let top = ranked;
+    const favList = ranked.filter((s) => favs.has(s));
+    const others = ranked.filter((s) => !favs.has(s));
+    let top = others;
     let rest: string[] = [];
-    if (!sysQuery && ranked.length > TOP_N + 1) {
-      top = ranked.slice(0, TOP_N);
-      rest = ranked.slice(TOP_N).sort((a, b) => NAME_COLLATOR.compare(a, b));
+    if (!sysQuery && others.length > TOP_N + 1) {
+      top = others.slice(0, TOP_N);
+      rest = others.slice(TOP_N).sort((a, b) => NAME_COLLATOR.compare(a, b));
       // o sistema escolhido sempre aparece
       if (!sysShowAll && rest.includes(systemFilter)) top = [...top, systemFilter];
     }
@@ -533,6 +569,11 @@ export function stepSelect(app: App) {
     const busy = (s: string) => scanning.has(s) || (scanAllRunning && !app.scans.has(s));
     const nodes: Node[] = [];
     if (sys.length > 1 && !sysQuery) nodes.push(paintSys('all', loaded.length ? totalAll : undefined, scanAllRunning, loaded.length < all.length, totalSel));
+    if (favList.length) {
+      nodes.push(h('div', { class: 'sb-group first' }, '★ Favoritos'));
+      for (const s of favList) nodes.push(paintSys(s, count(s), busy(s), false, selCount(s)));
+      if (top.length) nodes.push(h('div', { class: 'sb-group' }, 'Sistemas'));
+    }
     for (const s of top) nodes.push(paintSys(s, count(s), busy(s), false, selCount(s)));
     if (sysShowAll && rest.length) {
       nodes.push(h('div', { class: 'sb-group' }, `Outros ${rest.length}`));

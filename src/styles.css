@@ -483,3 +483,18 @@ details.ins-files > summary > span:first-child { flex: 1; }
 .top-slot .fb-row > details.pop { margin-left: auto; }
 .top-slot .fslot { flex: 1 1 240px; min-width: 150px; }
 .top-slot .fs-label { white-space: nowrap; }
+/* v0.3.1: favoritos e preview maior */
+.si-star { flex: none; width: 18px; text-align: center; font-size: 13px; color: var(--muted); opacity: 0; cursor: pointer; border-radius: 4px; line-height: 18px; }
+.sys-item:hover .si-star { opacity: 0.7; }
+.si-star:hover { opacity: 1 !important; color: #fbbf24; background: var(--panel3); }
+.sys-item.fav .si-star { opacity: 1; color: #fbbf24; }
+.sb-group.first { border-top: 0; margin-top: 0; padding-top: 6px; }
+.split.split3 { grid-template-columns: 264px minmax(0, 1fr) 450px; }
+.split3 .ins-cover { max-height: 380px; }
+.split3 .ins-video { max-height: 320px; }
+.split3 .ins-desc { max-height: 240px; }
+@media (max-width: 1279px) { .split.split3 { grid-template-columns: 230px minmax(0, 1fr) 375px; } }
+.sys-item:not(.fav):not(:hover) .si-star { display: none; }
+.split3 .filters select { width: 118px; }
+.split3 .filters-top, .split3 .filters { flex-wrap: wrap; }
+.split3 .filters-top .search { flex: 1 1 140px; }
