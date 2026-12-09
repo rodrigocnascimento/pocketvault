@@ -9,7 +9,7 @@
   Copia jogos para o cartão SD <b>devagar, com segurança e com verificação</b>, e gera um <code>gamelist.xml</code> enxuto.
 </p>
 
-<p align="center"><code>v0.2.1</code> · app desktop para Windows (Tauri)</p>
+<p align="center"><code>v0.2.2</code> · app desktop para Windows (Tauri)</p>
 
 ---
 
@@ -68,13 +68,15 @@ A versão web (File System Access API no Chrome/Edge) ficou na `v0.1.0` (branch 
 
 ### As duas abas
 
-**1. Pastas e jogos**
+#### 1. Pastas e jogos
+
 - Barra de pastas: base → alvo, com *Trocar* e *↺ Reabrir* (o ícone gira enquanto reabre).
 - Lista virtualizada (aguenta dezenas de milhares de jogos), com indicadores `IMG` / `VID` / `WHL`, tamanho total (ROM + mídias) e se o jogo já está no alvo.
 - Inspetor à direita: capa, vídeo, logo, sinopse, metadados e a lista exata de arquivos que serão copiados.
 - Rodapé fixo: mídias a incluir (`IMG`, `VID`, `WHL`, `PDF`), espaço do cartão, *Limpar seleção* e *Adicionar à fila*. Em **Mais ações**: baixar o gamelist da seleção, recriar o gamelist do alvo, copiar a pasta inteira de um sistema (ex.: `bios`), reler uma pasta, reler a base inteira e remover jogos do alvo.
 
-**2. Fila & gamelist.xml**
+#### 2. Fila & gamelist.xml
+
 - Iniciar, Pausar, Retomar e Cancelar, mais o progresso geral (jogos, dados, velocidade, tempo restante, arquivo atual).
 - Lista de jobs com status (`pendente`, `copiando`, `verificado`, `pulado`, `erro`) e filtros.
 - Abas laterais: **Ritmo e segurança** (pausas, MB/s, bloco, verificação, pular existentes, dry-run, modo mover) e **gamelist.xml** (prévia e download).
@@ -173,6 +175,7 @@ tests/                    # vitest + jsdom com backend de arquivos simulado em m
 
 ## Versões
 
+- **0.2.2**: ajuda em 3 abas, logo com fundo transparente, pastas `tools`/`backup`/`alg`/`boot` escondidas, abertura pelo cache sem tela de leitura.
 - **0.2.1**: botão **? Ajuda** (abre estas seções numa janela), log em dock minimizável no rodapé, saves (`.srm`, `.state*`) fora da lista, abertura pelo cache bem mais rápida, "no alvo" refeito ao trocar o alvo.
 - **0.2.0**: app desktop com Tauri. Seletor de pastas nativo com caminhos reais lembrados, varredura, cópia e verificação em Rust, espaço livre lido direto do Windows, sem servidor Node.
 - **0.1.0**: primeira versão (web, Chrome/Edge). Seleção com busca e inspetor, fila de cópia controlada, gamelist enxuto, leitura automática do espaço do cartão, cache da base.

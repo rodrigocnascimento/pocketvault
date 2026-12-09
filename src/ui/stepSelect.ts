@@ -67,10 +67,13 @@ export function stepSelect(app: App) {
   let scanAbort: AbortController | null = null;
   let userCancelled = false;
 
+  /** o overlay só aparece quando há leitura de verdade no disco (abrir do cache é instantâneo) */
+  let diskScanActive = false;
   function updateOverlay(system?: string, phase?: string) {
-    const busy = scanning.size > 0;
-    overlay.hidden = !busy;
-    if (!busy) return;
+    const busy = scanning.size > 0 || scanAllRunning;
+    if (!busy) diskScanActive = false;
+    overlay.hidden = !(busy && diskScanActive);
+    if (overlay.hidden) return;
     const total = Math.max(batchTotal, batchDone + scanning.size);
     ovSys.textContent = total > 1 ? `Sistema ${Math.min(batchDone + 1, total)} de ${total}${system ? ` · ${system}` : ''}` : system ?? '';
     ovFill.style.width = `${total ? (batchDone / total) * 100 : 0}%`;
@@ -122,7 +125,7 @@ export function stepSelect(app: App) {
           'div',
           { class: 'filterbar' },
           h('div', { class: 'filters-top' }, searchInput, filterRow),
-          h('div', { class: 'pills-row' }, pills, h('span', { class: 'spacer' }), revalEl, status),
+          h('div', { class: 'pills-row' }, pills),
         ),
         h(
           'div',
@@ -131,7 +134,7 @@ export function stepSelect(app: App) {
             'div',
             { class: 'thead' },
             h('span', { class: 'c-chk' }),
-            h('span', { class: 'c-title' }, 'Jogo', listCount),
+            h('span', { class: 'c-title' }, 'Jogo', listCount, revalEl, status),
             h('span', { class: 'c-sys' }, 'Sistema'),
             h('span', { class: 'c-media' }, 'Mídia'),
             h('span', { class: 'c-size' }, 'Tamanho'),
@@ -175,6 +178,7 @@ export function stepSelect(app: App) {
         }
         const dir = await app.sourceDirFor(system);
         if (!dir) throw new Error(`Pasta "${system}" não encontrada na base.`);
+        diskScanActive = true;
         updateOverlay(system, 'Listando arquivos…');
         const scan = await scanSystem(
           dir,
@@ -248,7 +252,7 @@ export function stepSelect(app: App) {
   }
 
   function renderReval(system?: string) {
-    revalEl.textContent = revalRunning && system ? `↻ Conferindo mudanças na base ${Math.min(revalDone + 1, revalTotal)}/${revalTotal} · ${system}` : '';
+    revalEl.textContent = revalRunning && system ? `↻ conferindo a base ${Math.min(revalDone + 1, revalTotal)}/${revalTotal} · ${system}` : '';
     revalEl.title = 'A lista abriu do cache. Cada sistema é conferido com o disco em segundo plano; o que mudou é atualizado sozinho.';
   }
 

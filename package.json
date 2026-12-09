@@ -1,6 +1,6 @@
 {
   "name": "pocketvault",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "Gerenciador local de ROMs e mídias para o R36S (e consoles com EmulationStation): copia jogos para o cartão SD de forma lenta, segura e verificada, e gera um gamelist.xml enxuto.",
   "type": "module",
