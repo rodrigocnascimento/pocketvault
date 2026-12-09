@@ -8,6 +8,10 @@ export default defineConfig({
   clearScreen: false,
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   server: { port: 5173, strictPort: true, open: false, host: 'localhost' },
-  build: { target: 'es2022' },
+  build: {
+    target: 'es2022',
+    // duas páginas: o app e a janela de ajuda
+    rollupOptions: { input: { main: 'index.html', help: 'help.html' } },
+  },
   test: { environment: 'jsdom' },
 } as any);

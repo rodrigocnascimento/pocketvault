@@ -1,5 +1,5 @@
 // Etapa 3 — Fila de cópia sequencial + gamelist.xml.
-// Topo: controles e progresso. Esquerda: jobs por jogo. Direita: abas Ritmo | gamelist.xml | Log.
+// Topo: controles e progresso. Esquerda: jobs por jogo. Direita: abas Ritmo | gamelist.xml. O log fica no dock do rodapé (logDock.ts).
 
 import type { App } from './app';
 import { h, setChildren, select, checkbox, numberInput, toast } from './dom';
@@ -19,7 +19,7 @@ const STATUS_LABEL: Record<JobStatus, string> = {
 };
 
 type JobFilter = 'all' | 'pending' | 'done' | 'error';
-type Tab = 'opts' | 'gamelist' | 'log';
+type Tab = 'opts' | 'gamelist';
 
 export function stepQueue(app: App): HTMLElement {
   let filter: JobFilter = 'all';
@@ -34,8 +34,6 @@ export function stepQueue(app: App): HTMLElement {
   const tabsEl = h('div', { class: 'tabs2' });
   const optsPane = h('div', { class: 'pane' });
   const glPane = h('div', { class: 'pane' });
-  const logBox = h('div', { class: 'log' });
-  const logPane = h('div', { class: 'pane logpane' }, logBox);
 
   const list = new VirtualList<Job>({
     rowHeight: 46,
@@ -62,7 +60,7 @@ export function stepQueue(app: App): HTMLElement {
       'div',
       { class: 'q-body' },
       h('div', { class: 'card jobs' }, jobHead, list.el),
-      h('aside', { class: 'card q-side' }, tabsEl, optsPane, glPane, logPane),
+      h('aside', { class: 'card q-side' }, tabsEl, optsPane, glPane),
     ),
   );
 
@@ -172,12 +170,10 @@ export function stepQueue(app: App): HTMLElement {
 
   function renderTabs() {
     const t = (v: Tab, label: string) => h('button', { class: `tab2${tab === v ? ' on' : ''}`, onclick: () => ((tab = v), renderTabs()) }, label);
-    setChildren(tabsEl, t('opts', 'Ritmo e segurança'), t('gamelist', 'gamelist.xml'), t('log', 'Log'));
+    setChildren(tabsEl, t('opts', 'Ritmo e segurança'), t('gamelist', 'gamelist.xml'));
     optsPane.hidden = tab !== 'opts';
     glPane.hidden = tab !== 'gamelist';
-    logPane.hidden = tab !== 'log';
     if (tab === 'gamelist') renderGamelistPane();
-    if (tab === 'log') logBox.scrollTop = logBox.scrollHeight;
   }
 
   function renderOpts() {
@@ -317,21 +313,6 @@ export function stepQueue(app: App): HTMLElement {
     );
   }
 
-  let renderedLogs = 0;
-  function renderLog() {
-    if (renderedLogs > app.logs.length) {
-      logBox.innerHTML = '';
-      renderedLogs = 0;
-    }
-    const stick = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 20;
-    for (; renderedLogs < app.logs.length; renderedLogs++) {
-      const l = app.logs[renderedLogs];
-      logBox.appendChild(h('div', { class: `l ${l.level}` }, h('span', { class: 'ts' }, l.t.toLocaleTimeString('pt-BR')), l.msg));
-    }
-    while (logBox.childElementCount > 1000) logBox.firstChild!.remove();
-    if (stick) logBox.scrollTop = logBox.scrollHeight;
-  }
-
   // ---------------------------------------------------------------- wiring
 
   let raf = 0;
@@ -357,7 +338,6 @@ export function stepQueue(app: App): HTMLElement {
     renderOpts();
     renderControls();
   });
-  app.on('log', renderLog);
   app.on('disk', renderControls);
   app.on('dryrun', () => {
     if (tab !== 'gamelist') {

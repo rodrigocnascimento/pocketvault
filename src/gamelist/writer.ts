@@ -50,7 +50,7 @@ async function writeGamelist(
   entries: GamelistEntry[],
   opts: GamelistWriteOptions,
 ): Promise<string> {
-  entries.sort((a, b) => (a.fields.name ?? '').localeCompare(b.fields.name ?? '', 'pt-BR', { sensitivity: 'base', numeric: true }));
+  entries.sort((a, b) => NAME_COLLATOR.compare(a.fields.name ?? '', b.fields.name ?? ''));
   const xml = serializeGamelist(entries, { lean: opts.lean });
   if (opts.dryRun || !dst) return xml;
   if (opts.backup && !backedUp.has(dst.path.toLowerCase())) {
@@ -117,7 +117,7 @@ export function gamelistForGames(games: Game[], mediaFilter: (f: MediaField) => 
     for (const [k, v] of Object.entries(g.media) as [MediaField, string][]) if (mediaFilter(k)) media[k] = v;
     return entryForGame(g, media);
   });
-  entries.sort((a, b) => (a.fields.name ?? '').localeCompare(b.fields.name ?? '', 'pt-BR', { sensitivity: 'base', numeric: true }));
+  entries.sort((a, b) => NAME_COLLATOR.compare(a.fields.name ?? '', b.fields.name ?? ''));
   return serializeGamelist(entries, { lean });
 }
 
@@ -181,3 +181,5 @@ export async function removeFromDestination(
   await mergeIntoDestination(dstScan.dir, dstScan.system, [], opts, removed);
   return files;
 }
+
+const NAME_COLLATOR = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });

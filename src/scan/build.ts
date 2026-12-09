@@ -97,6 +97,11 @@ export function isIgnoredFile(name: string): boolean {
   return IGNORED_FILES.has(n) || n.startsWith('.') || n.startsWith('._');
 }
 
+/** Saves e save states do RetroArch (.srm, .sav, .state, .state1…, .state.auto): não são jogos. */
+export function isSaveFile(name: string): boolean {
+  return /\.(srm|sav|rtc|state\d*|state\.auto|auto)$/i.test(name);
+}
+
 export function isMediaDir(topDirName: string): boolean {
   return MEDIA_DIRS.has(topDirName.toLowerCase());
 }
@@ -227,7 +232,7 @@ export function buildGames(input: BuildInput): BuildOutput {
   const directFiles = new Map<string, RawFile[]>();
   const subdirs = new Map<string, string[]>();
   for (const f of files) {
-    if (isIgnoredFile(basename(f.rel))) continue;
+    if (isIgnoredFile(basename(f.rel)) || isSaveFile(f.rel)) continue;
     const d = dirname(f.rel);
     if (!directFiles.has(d)) directFiles.set(d, []);
     directFiles.get(d)!.push(f);
@@ -351,9 +356,11 @@ export function buildGames(input: BuildInput): BuildOutput {
     pushGame('folder', d, inside.map((f) => f.rel));
   }
 
-  games.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base', numeric: true }));
+  games.sort((a, b) => NAME_COLLATOR.compare(a.name, b.name));
   games.forEach((g, i) => (g.id = i));
 
   const orphanEntries = entries.filter((e) => e.tag === 'game' && !usedEntries.has(e)).length;
   return { games, entries, orphanEntries, warning };
 }
+
+const NAME_COLLATOR = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });

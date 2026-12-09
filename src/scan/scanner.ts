@@ -1,10 +1,10 @@
 // Varredura de uma pasta de sistema + comparação com o destino.
 
-import { walk, type Dir, type FileInfo, listEntries, statFile, fsb } from '../fs/access';
+import { walk, type Dir, type FileInfo, statFile, fsb } from '../fs/access';
 import { CACHE_VERSION, type ScanCacheRecord } from './scanCache';
 import { extOf, mapLimit } from '../util/format';
 import { buildGames, isMediaDir } from './build';
-import type { SystemScan, TargetStatus } from './types';
+import type { SystemScan } from './types';
 
 export interface ScanProgress {
   phase: string;
@@ -127,37 +127,36 @@ export function filePathFor(scan: SystemScan, rel: string): string {
 }
 
 /**
- * Compara os jogos com a pasta de destino (só o arquivo principal / pasta),
- * sem varrer a mídia — rápido mesmo com milhares de jogos.
+ * Compara os jogos com a pasta de destino (só o arquivo principal / pasta).
+ * Uma única varredura do destino (feita no backend) e a comparação em memória:
+ * rápido mesmo com milhares de jogos e cartão lento.
  * 'diff' = existe no destino mas com tamanho diferente (cópia incompleta?).
  */
 export async function compareWithTarget(scan: SystemScan, dst: Dir | null): Promise<void> {
   const games = scan.games;
-  if (!dst) {
+  let listing: Awaited<ReturnType<typeof walk>> | null = null;
+  if (dst) {
+    try {
+      listing = await walk(dst);
+    } catch {
+      listing = null; // pasta não existe no alvo
+    }
+  }
+  if (!listing) {
     for (const g of games) g.target = 'no';
     return;
   }
-  const top = new Map<string, { kind: 'file' | 'directory'; size: number }>();
-  for (const e of await listEntries(dst)) top.set(e.name.toLowerCase(), e);
-
-  await mapLimit(games, 24, async (g) => {
-    let status: TargetStatus = 'no';
-    try {
-      if (g.kind === 'folder') {
-        status = top.get(g.rel.toLowerCase())?.kind === 'directory' ? 'yes' : 'no';
-      } else {
-        let size: number | null = null;
-        if (!g.rel.includes('/')) {
-          const e = top.get(g.rel.toLowerCase());
-          if (e?.kind === 'file') size = e.size;
-        } else {
-          size = (await statFile(dst, g.rel))?.size ?? null;
-        }
-        if (size !== null) status = size === (scan.files.get(g.rel)?.size ?? size) ? 'yes' : 'diff';
-      }
-    } catch {
-      status = 'no';
+  // Windows não diferencia maiúsculas: compara em minúsculas
+  const sizes = new Map<string, number>();
+  for (const f of listing.files) sizes.set(f.rel.toLowerCase(), f.size);
+  const dirs = new Set(listing.dirs.map((d) => d.toLowerCase()));
+  for (const g of games) {
+    const key = g.rel.toLowerCase();
+    if (g.kind === 'folder') {
+      g.target = dirs.has(key) ? 'yes' : 'no';
+      continue;
     }
-    g.target = status;
-  });
+    const size = sizes.get(key);
+    g.target = size === undefined ? 'no' : size === (scan.files.get(g.rel)?.size ?? size) ? 'yes' : 'diff';
+  }
 }

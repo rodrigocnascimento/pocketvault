@@ -8,6 +8,8 @@ import { h } from './ui/dom';
 import { foldersBar } from './ui/foldersBar';
 import { stepSelect } from './ui/stepSelect';
 import { stepQueue } from './ui/stepQueue';
+import { logDock } from './ui/logDock';
+import { openHelp } from './ui/help';
 import { fmtBytes } from './util/format';
 
 setBackend(tauriBackend);
@@ -56,8 +58,9 @@ function renderStatus() {
 }
 
 document.getElementById('app')!.append(
-  h('header', { class: 'top' }, h('div', { class: 'brand', title: `PocketVault v${__APP_VERSION__}` }, h('img', { class: 'brand-icon', src: '/pocketvault-icon.png', alt: '' }), h('img', { class: 'brand-name', src: '/pocketvault-name.svg', alt: 'PocketVault' }), h('span', { class: 'brand-ver' }, `v${__APP_VERSION__}`)), tabs, status),
+  h('header', { class: 'top' }, h('div', { class: 'brand', title: `PocketVault v${__APP_VERSION__}` }, h('img', { class: 'brand-icon', src: '/pocketvault-icon.png', alt: '' }), h('img', { class: 'brand-name', src: '/pocketvault-name.svg', alt: 'PocketVault' }), h('span', { class: 'brand-ver' }, `v${__APP_VERSION__}`)), tabs, status, h('button', { class: 'ghost small help-btn', title: 'Como usar o PocketVault', onclick: () => void openHelp() }, '? Ajuda')),
   mainEl,
+  logDock(app),
 );
 
 app.on('step', renderTabs);

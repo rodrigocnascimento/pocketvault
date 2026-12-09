@@ -60,7 +60,7 @@ export function stepSelect(app: App) {
   const overlay = h(
     'div',
     { class: 'scan-overlay', hidden: true },
-    h('div', { class: 'ov-card' }, h('div', { class: 'pad-spinner', 'aria-hidden': 'true' }, '🎮'), ovTitle, ovSys, h('div', { class: 'bar' }, ovFill), ovPhase, h('p', { class: 'muted small' }, 'A seleção fica bloqueada até terminar, para nada ser movido com a lista incompleta.'), ovCancel),
+    h('div', { class: 'ov-card' }, h('div', { class: 'pad-spinner', 'aria-hidden': 'true' }, '🎮'), ovTitle, ovSys, h('div', { class: 'bar' }, ovFill), ovPhase, ovCancel),
   );
   let batchTotal = 0;
   let batchDone = 0;
@@ -273,7 +273,7 @@ export function stepSelect(app: App) {
     try {
       while (revalQueue.length && !signal.aborted) {
         // não disputa o disco com uma leitura em primeiro plano
-        while (scanning.size > 0 && !signal.aborted) await sleep(300);
+        while ((scanning.size > 0 || scanAllRunning) && !signal.aborted) await sleep(300);
         const system = revalQueue.shift()!;
         const old = app.scans.get(system);
         if (!old?.fromCache) {
@@ -356,6 +356,7 @@ export function stepSelect(app: App) {
       batchTotal = 0;
       batchDone = 0;
       updateOverlay();
+      scheduleRebuild();
       if (scanAbort.signal.aborted) toast('Leitura cancelada. Os sistemas já lidos continuam na lista; clique numa pill para ler o resto.', 'info');
       setStatus('');
     }
@@ -445,12 +446,16 @@ export function stepSelect(app: App) {
   let rebuildRaf = 0;
   function scheduleRebuild() {
     if (rebuildRaf) return;
+    // durante a leitura de todos os sistemas, remonta a lista no máximo 1x/s (e no fim)
+    if (scanAllRunning && performance.now() - lastRebuildAt < 1000) return;
     rebuildRaf = requestAnimationFrame(() => {
       rebuildRaf = 0;
+      lastRebuildAt = performance.now();
       renderPills();
       rebuild(true);
     });
   }
+  let lastRebuildAt = 0;
 
   function rebuild(keepScroll: boolean) {
     const names = systemFilter === 'all' ? systemsForAll() : [systemFilter];
@@ -472,7 +477,7 @@ export function stepSelect(app: App) {
     if (sort === 'size-desc') out.sort((a, b) => size(b) - size(a));
     else if (sort === 'size-asc') out.sort((a, b) => size(a) - size(b));
     else if (sort === 'system') out.sort((a, b) => a.scan.system.localeCompare(b.scan.system) || a.g.id - b.g.id);
-    else if (scans.length > 1) out.sort((a, b) => a.g.name.localeCompare(b.g.name, 'pt-BR', { sensitivity: 'base', numeric: true }));
+    else if (scans.length > 1) out.sort((a, b) => NAME_COLLATOR.compare(a.g.name, b.g.name));
     items = out;
     lastClicked = -1;
     list.setItems(items, keepScroll);
@@ -963,7 +968,14 @@ export function stepSelect(app: App) {
     renderPills();
     rebuild(false);
   });
+  // alvo trocado (ou escolhido depois da leitura): refaz o "no alvo" de tudo que já foi lido
+  let lastTarget = app.target?.path ?? '';
   app.on('folders', () => {
+    const now = app.target?.path ?? '';
+    if (now !== lastTarget) {
+      lastTarget = now;
+      if (app.scans.size) void refreshTargets();
+    }
     renderPills();
     inspectorEmpty();
     rebuild(false);
@@ -1007,3 +1019,6 @@ function mimeOf(rel: string): string {
   const map: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml', mp4: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska', avi: 'video/x-msvideo', pdf: 'application/pdf' };
   return map[ext] ?? 'application/octet-stream';
 }
+
+/** Um só Collator: localeCompare com opções cria um a cada comparação (lento com 25 mil jogos). */
+const NAME_COLLATOR = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });

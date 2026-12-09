@@ -9,7 +9,7 @@
   Copia jogos para o cartão SD <b>devagar, com segurança e com verificação</b>, e gera um <code>gamelist.xml</code> enxuto.
 </p>
 
-<p align="center"><code>v0.2.0</code> · app desktop para Windows (Tauri)</p>
+<p align="center"><code>v0.2.1</code> · app desktop para Windows (Tauri)</p>
 
 ---
 
@@ -57,7 +57,7 @@ A versão web (File System Access API no Chrome/Edge) ficou na `v0.1.0` (branch 
 1. **Escolha a base** (ex.: `C:\EASYROMS`) na barra do topo. O app lê os sistemas e mostra uma sobreposição com o progresso enquanto isso. Da segunda vez em diante, a lista abre na hora a partir do cache.
 2. **Escolha o alvo** (ex.: `F:\`, o cartão do R36S). O drive sai do próprio caminho, e o app lê a capacidade e o espaço livre.
 
-As pastas abrem pelo seletor nativo do Windows e ficam lembradas: na próxima vez o app já abre com a base e o alvo de antes (se o cartão não estiver inserido, use *↺ Reabrir* depois).
+   As pastas abrem pelo seletor nativo do Windows e ficam lembradas: na próxima vez o app já abre com a base e o alvo de antes (se o cartão não estiver inserido, use *↺ Reabrir* depois).
 3. Em **🗂 Estrutura de pastas** dá para ver o que existe na base e falta no alvo, e criar as pastas que faltam.
 4. **Selecione os jogos** na aba *1. Pastas e jogos*: busca, pills por sistema, filtros de mídia e do que já está no alvo. Clique para ver os detalhes. Use a checkbox, Shift+clique para um intervalo, ou ↑/↓ e espaço. O rodapé mostra o tamanho da seleção e quanto sobra no cartão.
 5. Clique em **Adicionar à fila de cópia →** e vá para a aba *2. Fila & gamelist.xml*.
@@ -77,7 +77,9 @@ As pastas abrem pelo seletor nativo do Windows e ficam lembradas: na próxima ve
 **2. Fila & gamelist.xml**
 - Iniciar, Pausar, Retomar e Cancelar, mais o progresso geral (jogos, dados, velocidade, tempo restante, arquivo atual).
 - Lista de jobs com status (`pendente`, `copiando`, `verificado`, `pulado`, `erro`) e filtros.
-- Abas laterais: **Ritmo e segurança** (pausas, MB/s, bloco, verificação, pular existentes, dry-run, modo mover), **gamelist.xml** (prévia e download) e **Log**.
+- Abas laterais: **Ritmo e segurança** (pausas, MB/s, bloco, verificação, pular existentes, dry-run, modo mover) e **gamelist.xml** (prévia e download).
+
+**Log**: fica num dock no rodapé da janela, nas duas abas. Clique na barra para abrir ou minimizar; minimizado, mostra a última mensagem e quantos erros houve.
 
 ### Cópia segura
 
@@ -160,7 +162,10 @@ src/
     app.ts                # estado central, configurações, espaço em disco
     foldersBar.ts         # barra de pastas (seletor nativo) + estrutura de diretórios
     stepSelect.ts         # lista + inspetor + rodapé + leitura/cache
-    stepQueue.ts          # fila: controles, jobs, abas Ritmo/gamelist/Log
+    stepQueue.ts          # fila: controles, jobs, abas Ritmo/gamelist
+    logDock.ts            # log no rodapé, minimizável
+    help.ts               # abre a janela de ajuda
+  helpPage.ts             # página de ajuda (help.html): seções deste README
 public/                   # ícone, favicon e nome (SVG)
 docs/                     # logo
 tests/                    # vitest + jsdom com backend de arquivos simulado em memória
@@ -168,5 +173,6 @@ tests/                    # vitest + jsdom com backend de arquivos simulado em m
 
 ## Versões
 
+- **0.2.1**: botão **? Ajuda** (abre estas seções numa janela), log em dock minimizável no rodapé, saves (`.srm`, `.state*`) fora da lista, abertura pelo cache bem mais rápida, "no alvo" refeito ao trocar o alvo.
 - **0.2.0**: app desktop com Tauri. Seletor de pastas nativo com caminhos reais lembrados, varredura, cópia e verificação em Rust, espaço livre lido direto do Windows, sem servidor Node.
 - **0.1.0**: primeira versão (web, Chrome/Edge). Seleção com busca e inspetor, fila de cópia controlada, gamelist enxuto, leitura automática do espaço do cartão, cache da base.

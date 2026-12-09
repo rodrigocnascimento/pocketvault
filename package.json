@@ -1,6 +1,6 @@
 {
   "name": "pocketvault",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Gerenciador local de ROMs e mídias para o R36S (e consoles com EmulationStation): copia jogos para o cartão SD de forma lenta, segura e verificada, e gera um gamelist.xml enxuto.",
   "type": "module",
@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/plugin-dialog": "^2.9.0"
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "marked": "^18.4.1"
   }
 }
