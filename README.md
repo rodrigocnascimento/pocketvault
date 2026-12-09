@@ -1,0 +1,157 @@
+<p align="center">
+  <img src="docs/pocketvault-logo.jpg" alt="PocketVault" width="220" />
+</p>
+
+<h1 align="center">PocketVault</h1>
+
+<p align="center">
+  Gerenciador local de ROMs e mídias para o <b>R36S</b> e outros portáteis com EmulationStation.<br/>
+  Copia jogos para o cartão SD <b>devagar, com segurança e com verificação</b>, e gera um <code>gamelist.xml</code> enxuto.
+</p>
+
+<p align="center"><code>v0.1.0</code></p>
+
+---
+
+## O que é
+
+Quem tem um backup grande (ex.: `C:\EASYROMS`, com dezenas de milhares de jogos) e um cartão SD pequeno precisa escolher o que vai para o portátil. Copiar tudo pelo Explorador é lento de organizar, fácil de lotar o cartão e não deixa o `gamelist.xml` em ordem.
+
+O PocketVault é uma aplicação web que roda **no seu computador**. Nada vai para a internet. Com ele você:
+
+- navega pelo backup inteiro com busca, filtros por sistema e prévia de capa, vídeo e sinopse;
+- escolhe jogos soltos, vários de uma vez ou pastas inteiras;
+- manda tudo para uma **fila de cópia controlada**, um arquivo por vez, com pausas, limite de velocidade, verificação de tamanho e pausar, retomar ou cancelar quando quiser;
+- **nunca lota o cartão**: o espaço livre é lido do disco automaticamente, a cópia não começa se não couber e é conferida de novo antes de cada jogo;
+- sai com um `gamelist.xml` limpo no cartão, só com os jogos e as mídias que realmente foram copiados.
+
+## Requisitos
+
+- **Node.js 20 ou mais novo** (testado com o 22).
+- **Google Chrome ou Microsoft Edge** no computador. Firefox e Safari não têm a File System Access API, que o app usa para ler e gravar pastas.
+
+## Como rodar
+
+```bash
+npm install
+npm run dev      # abre http://localhost:5173
+```
+
+| Comando | O que faz |
+| --- | --- |
+| `npm run dev` | sobe o app e a mini API de disco (use sempre este para copiar) |
+| `npm test` | testes de XML, varredura, fila, cache e espaço |
+| `npm run typecheck` | confere os tipos do app e do servidor |
+| `npm run build` | gera `dist/` (sem a API de disco, o espaço vira manual) |
+
+## Primeiro uso, passo a passo
+
+1. **Escolha a base** (ex.: `C:\EASYROMS`) na barra do topo. O app lê os sistemas e mostra uma sobreposição com o progresso enquanto isso. Da segunda vez em diante, a lista abre na hora a partir do cache.
+2. **Escolha o alvo** (ex.: `F:\`, o cartão do R36S). O app descobre sozinho qual drive é e lê a capacidade e o espaço livre.
+3. Em **🗂 Estrutura de pastas** dá para ver o que existe na base e falta no alvo, e criar as pastas que faltam.
+4. **Selecione os jogos** na aba *1. Pastas e jogos*: busca, pills por sistema, filtros de mídia e do que já está no alvo. Clique para ver os detalhes. Use a checkbox, Shift+clique para um intervalo, ou ↑/↓ e espaço. O rodapé mostra o tamanho da seleção e quanto sobra no cartão.
+5. Clique em **Adicionar à fila de cópia →** e vá para a aba *2. Fila & gamelist.xml*.
+6. Ajuste o ritmo se quiser e clique em **▶ Iniciar cópia**. Para testar sem gravar nada, ligue o **dry-run**.
+7. Ao terminar, pausar ou cancelar, o `gamelist.xml` de cada sistema é mesclado no cartão.
+
+## Como funciona
+
+### As duas abas
+
+**1. Pastas e jogos**
+- Barra de pastas: base → alvo, com *Trocar* e *↺ Reabrir* (o ícone gira enquanto reabre).
+- Lista virtualizada (aguenta dezenas de milhares de jogos), com indicadores `IMG` / `VID` / `WHL`, tamanho total (ROM + mídias) e se o jogo já está no alvo.
+- Inspetor à direita: capa, vídeo, logo, sinopse, metadados e a lista exata de arquivos que serão copiados.
+- Rodapé fixo: mídias a incluir (`IMG`, `VID`, `WHL`, `PDF`), espaço do cartão, *Limpar seleção* e *Adicionar à fila*. Em **Mais ações**: baixar o gamelist da seleção, recriar o gamelist do alvo, copiar a pasta inteira de um sistema (ex.: `bios`), reler uma pasta, reler a base inteira e remover jogos do alvo.
+
+**2. Fila & gamelist.xml**
+- Iniciar, Pausar, Retomar e Cancelar, mais o progresso geral (jogos, dados, velocidade, tempo restante, arquivo atual).
+- Lista de jobs com status (`pendente`, `copiando`, `verificado`, `pulado`, `erro`) e filtros.
+- Abas laterais: **Ritmo e segurança** (pausas, MB/s, bloco, verificação, pular existentes, dry-run, modo mover), **gamelist.xml** (prévia e download) e **Log**.
+
+### Cópia segura
+
+- Um arquivo por vez, um jogo por vez: ROM e faixas primeiro, mídias depois. O `.cue`/`.m3u` entra por último, para o jogo só "aparecer" quando estiver completo.
+- Cada arquivo é verificado pelo tamanho em bytes. Em caso de erro, o app tenta de novo uma vez.
+- O Chrome grava num arquivo temporário (`.crswap`) e só troca no final, então cancelar nunca deixa um arquivo pela metade.
+- A fila pausa sozinha se o disco encher, se acontecerem 3 erros seguidos (ex.: cartão removido) ou se o próximo jogo não couber.
+- **Modo mover**: apaga da base só depois de verificar a cópia. Ele nunca volta ligado sozinho.
+
+### Espaço do cartão (obrigatório)
+
+O navegador não informa o espaço livre de um drive. Por isso o `npm run dev` sobe junto uma **mini API local** (`server/diskApi.ts`), que só lê e só responde a `localhost`, e usa `fs.statfs` para ler capacidade e espaço livre.
+
+- Ao escolher o alvo, o app grava um marcador vazio (`.r36mgr-probe-…`), pergunta à API em qual drive ele está e apaga o marcador. Assim descobre que o alvo é `F:\`. Se não achar, escolha o drive na lista em **Espaço**.
+- **A cópia não começa** sem o espaço conhecido, nem se a fila não couber em *livre − reserva* (10% por padrão).
+- Antes de **cada jogo**, o espaço livre é relido. Se o próximo não couber ou o cartão sumir, a fila pausa.
+- Sem a API (ex.: `dist/` estático), aparece o modo manual como reserva.
+
+### Cache da base
+
+A primeira leitura é lenta porque o navegador abre arquivo por arquivo para saber o tamanho. Depois disso, o índice de cada sistema (nomes, tamanhos, `gamelist.xml` e `.cue/.m3u/.gdi`) fica no IndexedDB do navegador.
+
+- Nas próximas vezes, a lista abre direto do cache, e cada sistema é conferido com o disco em segundo plano (*↻ Conferindo mudanças na base…*). A conferência só lista nomes e lê só o que é novo. A lista se atualiza sozinha e a seleção é mantida.
+- **Mais ações → Reler a base inteira** ignora o cache. Trocar de pasta base apaga o cache antigo.
+- Limitação: um arquivo trocado por outro **com o mesmo nome** passa despercebido pela conferência rápida. Nesse caso, use *Reler pasta da base*.
+
+## gamelist.xml e gamelist.db
+
+- O `gamelist.xml` do destino é **mesclado**: jogos que já estavam no cartão continuam lá, e os novos entram ou são atualizados. Ele é gravado a cada N jogos (configurável), ao pausar, ao cancelar e ao terminar.
+- Só entram jogos copiados (ou já existentes) com sucesso, e só as mídias que realmente foram para o destino.
+- Formato UTF-8, com escape correto (`&` → `&amp;` etc.) e caminhos relativos `./jogo.chd` e `./downloaded_images/...`.
+- Modo enxuto: mantém `path, name, desc, image, video, marquee, thumbnail, rating, releasedate, developer, publisher, genre, players` e campos parecidos. Descarta IDs de scraper, CRC etc.
+- Backup automático: `gamelist.xml.bak` na primeira gravação da sessão.
+- **Recriar gamelist do destino**: varre o que existe no cartão e monta o XML com os metadados da base. Se não achar, usa o gamelist atual do cartão. Se também não achar, usa o nome limpo do arquivo.
+- **gamelist.db**: algumas versões do EmulationStation guardam um cache em `gamelist.db`. O app não tenta escrever esse banco. Quando o `gamelist.xml` é regravado, o `gamelist.db` do destino é renomeado para `gamelist.db.bak` (opção ligada por padrão), para o frontend reconstruir o cache a partir do XML.
+- Sem `gamelist.xml` na origem, as ROMs são listadas do mesmo jeito. O nome vem do arquivo (sem extensão e sem tags como `(USA)` e `[!]`), e a mídia é vinculada pelo nome em pastas como `images`, `downloaded_images`, `downloaded_videos`, `downloaded_wheels`, `media/...`.
+
+## Jogos com vários arquivos
+
+- `.cue` → `.bin`, `.m3u` → discos (inclusive em `.multidisc/`), `.gdi` → faixas, `.ccd` → `.img/.sub`, `.mds` → `.mdf`. Os arquivos ligados viajam junto e não aparecem duplicados na lista.
+- **Subpastas de categoria** (ex.: `snes/# PT-BR #/`, `arcade/capcom/`, `pico-8/carts/[Action]/`) são lidas por dentro, e cada arquivo vira um jogo. O caminho é mantido no destino e no `gamelist.xml` (ex.: `./# PT-BR #/jogo.zip`). Uma pasta conta como categoria quando tem 3 ou mais arquivos e a maioria tem a mesma extensão de ROM.
+- Subpastas com cara de jogo (ex.: DOS/ScummVM, com `.exe` e arquivos de dados) aparecem como **pasta-jogo** (📁) e são copiadas inteiras.
+- Pastas de dados de emulador (`fbneo`, `mame2010`, `cfg`, `nvram`, `ppsspp`...) e pastas de mídia (`images`, `boxart`, `media`...) não entram como jogos.
+
+## Limitações do navegador
+
+- **Raiz do drive**: para `F:\`, o navegador entrega só `\` como nome. O app mostra "Raiz de um drive", e você pode dar um apelido em *Estrutura de pastas*. Algumas versões do Chrome recusam a raiz de um drive; nesse caso, escolha uma subpasta ou a pasta do sistema (ex.: `F:\psx`).
+- **Permissões**: a base pede leitura. O alvo (e a base, no modo mover) pede leitura e escrita. O app guarda as pastas e oferece *↺ Reabrir*, mas o navegador pede confirmação de novo a cada sessão.
+- **Velocidade**: a cópia passa pelo navegador, que é mais lento que o Explorador. Isso combina com a ideia de ir devagar e com segurança.
+- Não feche a aba durante a cópia (o app avisa).
+
+## Estrutura do projeto
+
+```
+server/
+  diskApi.ts              # mini API de disco (plugin do Vite): drives, espaço livre, localizar o alvo
+src/
+  main.ts                 # monta a interface (2 abas)
+  styles.css              # tema escuro
+  util/format.ts          # bytes, duração, caminhos, nome limpo, sleep, mapLimit
+  fs/
+    access.ts             # File System Access: picker, permissões, walk, ler/gravar/remover
+    disk.ts               # cliente da API de disco
+    handleStore.ts        # IndexedDB: pastas salvas ("Reabrir") + banco do cache
+  xml/gamelist.ts         # parse/serialização do gamelist.xml, escape, caminhos
+  scan/
+    build.ts              # monta a lista de jogos (companheiros, mídia, categorias, pasta-jogo), função pura
+    scanner.ts            # varre a pasta do sistema (com ou sem cache) e compara com o alvo
+    scanCache.ts          # cache do índice da base por sistema
+    base.ts               # base × alvo (pastas faltando, alvo vazio)
+  queue/
+    planner.ts            # jogo → arquivos a copiar
+    copyQueue.ts          # fila sequencial: pausa/retomada/cancelamento, ritmo, verificação, checagem de espaço
+  gamelist/writer.ts      # mescla/recria gamelist.xml no alvo, backup, gamelist.db
+  ui/
+    app.ts                # estado central, configurações, espaço em disco
+    foldersBar.ts         # barra de pastas + estrutura de diretórios
+    stepSelect.ts         # lista + inspetor + rodapé + leitura/cache
+    stepQueue.ts          # fila: controles, jobs, abas Ritmo/gamelist/Log
+public/                   # ícone, favicon e nome (SVG)
+docs/                     # logo
+tests/                    # vitest + jsdom com sistema de arquivos simulado em memória
+```
+
+## Versões
+
+- **0.1.0**: primeira versão. Seleção com busca e inspetor, fila de cópia controlada, gamelist enxuto, leitura automática do espaço do cartão, cache da base.

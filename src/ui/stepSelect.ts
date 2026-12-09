@@ -1,0 +1,1008 @@
+// Etapa 2 — Seleção de Jogos (master-detail).
+// Esquerda: filtros + lista densa virtualizada (todos os sistemas ou um só).
+// Direita: inspetor fixo do jogo ativo. Rodapé fixo com totais e ações.
+
+import type { App } from './app';
+import { h, setChildren, toast, select, numberInput } from './dom';
+import { VirtualList } from './virtualList';
+import { scanSystem, compareWithTarget, scanFromCache, fileHandleFor } from '../scan/scanner';
+import type { Game, SystemScan } from '../scan/types';
+import { gameCopySize, mediaCategory, planFolderCopy, planGame, type MediaChoice } from '../queue/planner';
+import { gamelistForGames, regenerateDestination, removeFromDestination } from '../gamelist/writer';
+import { downloadText, fmtBytes, sleep } from '../util/format';
+import { deleteScanCache, diffSummary, loadScanCache, sameIndex, saveScanCache } from '../scan/scanCache';
+import { ensurePermission } from '../fs/access';
+import type { MediaField } from '../xml/gamelist';
+
+type MediaFilter = 'all' | 'with' | 'without';
+type TargetFilter = 'all' | 'missing' | 'present';
+type Sort = 'name' | 'size-desc' | 'size-asc' | 'system';
+
+interface Item {
+  scan: SystemScan;
+  g: Game;
+}
+
+/** Pastas que não são de jogos e ficam fora de "Todos". */
+const NON_GAME_DIRS = new Set(['bios', 'themes', 'tools', 'backup', 'backups', 'screenshots', 'saves']);
+
+export function stepSelect(app: App) {
+  // ---------------------------------------------------------------- estado
+  let systemFilter = 'all';
+  let search = '';
+  let mediaFilter: MediaFilter = 'all';
+  let targetFilter: TargetFilter = 'all';
+  let onlySelected = false;
+  let sort: Sort = 'name';
+  let items: Item[] = [];
+  let lastClicked = -1;
+  let active: Item | null = null;
+  const scanning = new Map<string, Promise<SystemScan | null>>();
+  let scanStatus = '';
+  let previewUrls: string[] = [];
+
+  // ---------------------------------------------------------------- estrutura
+  const root = h('section', { class: 'step step-select' });
+  const searchInput = h('input', { type: 'search', class: 'search', placeholder: 'Buscar título ou nome de arquivo…' });
+  const filterRow = h('div', { class: 'filters' });
+  const pills = h('div', { class: 'pills' });
+  const status = h('span', { class: 'scanstatus muted small' });
+  const revalEl = h('span', { class: 'revalstatus muted small' });
+  const listCount = h('span', { class: 'muted' });
+  const inspector = h('aside', { class: 'inspector' });
+
+  // overlay de leitura: bloqueia a tela enquanto os jogos são indexados
+  const ovTitle = h('div', { class: 'ov-title' }, 'Lendo jogos…');
+  const ovSys = h('div', { class: 'ov-sys' });
+  const ovFill = h('div', { class: 'fill' });
+  const ovPhase = h('div', { class: 'ov-phase muted small' });
+  const ovCancel = h('button', { class: 'ghost small', onclick: () => cancelScan() }, 'Cancelar leitura');
+  const overlay = h(
+    'div',
+    { class: 'scan-overlay', hidden: true },
+    h('div', { class: 'ov-card' }, h('div', { class: 'pad-spinner', 'aria-hidden': 'true' }, '🎮'), ovTitle, ovSys, h('div', { class: 'bar' }, ovFill), ovPhase, h('p', { class: 'muted small' }, 'A seleção fica bloqueada até terminar, para nada ser movido com a lista incompleta.'), ovCancel),
+  );
+  let batchTotal = 0;
+  let batchDone = 0;
+  let scanAbort: AbortController | null = null;
+  let userCancelled = false;
+
+  function updateOverlay(system?: string, phase?: string) {
+    const busy = scanning.size > 0;
+    overlay.hidden = !busy;
+    if (!busy) return;
+    const total = Math.max(batchTotal, batchDone + scanning.size);
+    ovSys.textContent = total > 1 ? `Sistema ${Math.min(batchDone + 1, total)} de ${total}${system ? ` · ${system}` : ''}` : system ?? '';
+    ovFill.style.width = `${total ? (batchDone / total) * 100 : 0}%`;
+    if (phase !== undefined) ovPhase.textContent = phase;
+  }
+
+  function cancelScan() {
+    userCancelled = true;
+    scanAbort?.abort();
+  }
+
+  const list = new VirtualList<Item>({ rowHeight: 48, className: 'gamelist', renderRow: (it, i, el) => renderRow(it, i, el) });
+  list.el.tabIndex = 0;
+
+  // rodapé (montado uma vez; só textos/barras são atualizados, para não fechar popovers)
+  const fCount = h('b', { class: 'f-count' });
+  const fSize = h('span', { class: 'f-size' });
+  const fMedia = h('div', { class: 'f-media' });
+  const fSpaceSummary = h('span');
+  const fSpaceBar = h('div', { class: 'minibar' });
+  const fSpaceBody = h('div', { class: 'popbody space-body' });
+  const fSpace = h('details', { class: 'pop' }, h('summary', null, h('span', { class: 'f-label' }, 'Espaço'), fSpaceSummary, fSpaceBar), fSpaceBody);
+  const fMoreBody = h('div', { class: 'popbody menu' });
+  const fMore = h('details', { class: 'pop right' }, h('summary', { class: 'btnlike' }, 'Mais ações ▾'), fMoreBody);
+  const fClear = h('button', { onclick: () => clearSelection() }, 'Limpar seleção');
+  const fAdd = h('button', { class: 'primary big', onclick: () => void addToQueue() }, 'Adicionar à fila de cópia →');
+  const footer = h(
+    'footer',
+    { class: 'actionbar' },
+    h('div', { class: 'f-sel' }, fCount, fSize),
+    h('span', { class: 'vsep' }),
+    fMedia,
+    h('span', { class: 'vsep' }),
+    fSpace,
+    h('span', { class: 'spacer' }),
+    fMore,
+    fClear,
+    fAdd,
+  );
+
+  root.append(
+    h(
+      'div',
+      { class: 'split' },
+      h(
+        'div',
+        { class: 'master' },
+        h(
+          'div',
+          { class: 'filterbar' },
+          h('div', { class: 'filters-top' }, searchInput, filterRow),
+          h('div', { class: 'pills-row' }, pills, h('span', { class: 'spacer' }), revalEl, status),
+        ),
+        h(
+          'div',
+          { class: 'tablewrap' },
+          h(
+            'div',
+            { class: 'thead' },
+            h('span', { class: 'c-chk' }),
+            h('span', { class: 'c-title' }, 'Jogo', listCount),
+            h('span', { class: 'c-sys' }, 'Sistema'),
+            h('span', { class: 'c-media' }, 'Mídia'),
+            h('span', { class: 'c-size' }, 'Tamanho'),
+            h('span', { class: 'c-tgt' }, 'No alvo'),
+          ),
+          list.el,
+        ),
+      ),
+      inspector,
+    ),
+    footer,
+    overlay,
+  );
+
+  // fecha popovers ao clicar fora
+  document.addEventListener('click', (e) => {
+    for (const d of [fSpace, fMore]) if (d.open && !d.contains(e.target as Node)) d.open = false;
+  });
+
+  // ---------------------------------------------------------------- varredura
+
+  function systemsAvailable(): string[] {
+    if (!app.base) return [];
+    if (app.mode === 'single') return [app.base.name];
+    return (app.baseInfo?.dirs ?? []).filter((d) => d.looksLikeSystem && d.entryCount > 0).map((d) => d.name);
+  }
+
+  function systemsForAll(): string[] {
+    return systemsAvailable().filter((s) => !NON_GAME_DIRS.has(s.toLowerCase()));
+  }
+
+  function ensureScanned(system: string, force = false): Promise<SystemScan | null> {
+    if (!force && app.scans.has(system)) return Promise.resolve(app.scans.get(system)!);
+    if (!force && scanning.has(system)) return scanning.get(system)!;
+    const p = (async () => {
+      try {
+        if (!force) {
+          updateOverlay(system, 'Abrindo do cache…');
+          const cached = await loadFromCache(system);
+          if (cached) return cached;
+        }
+        const dir = await app.sourceDirFor(system);
+        if (!dir) throw new Error(`Pasta "${system}" não encontrada na base.`);
+        updateOverlay(system, 'Listando arquivos…');
+        const scan = await scanSystem(
+          dir,
+          system,
+          (pr) => {
+            const msg = `${pr.phase}… ${pr.count.toLocaleString('pt-BR')} arquivos`;
+            setStatus(`${system}: ${msg}`);
+            updateOverlay(system, msg);
+          },
+          scanAbort?.signal,
+        );
+        updateOverlay(system, 'Comparando com o alvo…');
+        await compareWithTarget(scan, await app.targetDirFor(system, false));
+        if (force) app.selection.delete(system);
+        app.scans.set(system, scan);
+        void saveScanCache(scan.record);
+        return scan;
+      } catch (e) {
+        if ((e as DOMException).name !== 'AbortError') toast(`Erro ao ler ${system}: ${(e as Error).message}`, 'error');
+        return null;
+      } finally {
+        scanning.delete(system);
+        batchDone++;
+        if (scanning.size === 0 && !scanAllRunning) {
+          batchDone = 0;
+          batchTotal = 0;
+        }
+        updateOverlay();
+        if (!scanAllRunning) setStatus('');
+        scheduleRebuild();
+      }
+    })();
+    scanning.set(system, p);
+    if (!scanAllRunning) {
+      scanAbort = scanAbort && !scanAbort.signal.aborted ? scanAbort : new AbortController();
+      batchTotal = Math.max(batchTotal, batchDone + scanning.size);
+    }
+    updateOverlay(system);
+    renderPills();
+    return p;
+  }
+
+  // ---------------------------------------------------------------- cache + conferência em segundo plano
+
+  async function loadFromCache(system: string): Promise<SystemScan | null> {
+    const rec = await loadScanCache(system);
+    if (!rec) return null;
+    const dir = await app.sourceDirFor(system);
+    if (!dir) return null;
+    const scan = scanFromCache(dir, rec);
+    scan.fromCache = true;
+    await compareWithTarget(scan, await app.targetDirFor(system, false));
+    app.scans.set(system, scan);
+    queueRevalidate(system);
+    return scan;
+  }
+
+  const revalQueue: string[] = [];
+  let revalRunning = false;
+  let revalAbort: AbortController | null = null;
+  let revalDone = 0;
+  let revalTotal = 0;
+  let revalChanged: string[] = [];
+
+  function queueRevalidate(system: string) {
+    if (!revalQueue.includes(system)) {
+      revalQueue.push(system);
+      revalTotal++;
+    }
+    void runRevalidate();
+  }
+
+  function renderReval(system?: string) {
+    revalEl.textContent = revalRunning && system ? `↻ Conferindo mudanças na base ${Math.min(revalDone + 1, revalTotal)}/${revalTotal} · ${system}` : '';
+    revalEl.title = 'A lista abriu do cache. Cada sistema é conferido com o disco em segundo plano; o que mudou é atualizado sozinho.';
+  }
+
+  function remapSelection(system: string, old: SystemScan, fresh: SystemScan) {
+    const sel = app.selection.get(system);
+    if (!sel?.size) return;
+    const relById = new Map(old.games.map((g) => [g.id, g.rel]));
+    const idByRel = new Map(fresh.games.map((g) => [g.rel, g.id]));
+    const next = new Set<number>();
+    for (const id of sel) {
+      const nid = idByRel.get(relById.get(id) ?? '');
+      if (nid !== undefined) next.add(nid);
+    }
+    app.selection.set(system, next);
+  }
+
+  async function runRevalidate() {
+    if (revalRunning) return;
+    revalRunning = true;
+    revalAbort = new AbortController();
+    const signal = revalAbort.signal;
+    try {
+      while (revalQueue.length && !signal.aborted) {
+        // não disputa o disco com uma leitura em primeiro plano
+        while (scanning.size > 0 && !signal.aborted) await sleep(300);
+        const system = revalQueue.shift()!;
+        const old = app.scans.get(system);
+        if (!old?.fromCache) {
+          revalDone++;
+          continue;
+        }
+        renderReval(system);
+        const baseAtStart = app.base;
+        try {
+          const fresh = await scanSystem(old.dir, system, undefined, signal, old.record);
+          // relido por outro caminho, ou a base foi trocada nesse meio-tempo
+          if (app.scans.get(system) !== old || app.base !== baseAtStart) continue;
+          if (sameIndex(old.record, fresh.record)) {
+            // nada mudou: mantém a lista (e a seleção) e só aproveita os handles
+            for (const [rel, info] of fresh.files) {
+              const o = old.files.get(rel);
+              if (o) o.handle = info.handle;
+            }
+            old.fromCache = false;
+          } else {
+            await compareWithTarget(fresh, await app.targetDirFor(system, false));
+            remapSelection(system, old, fresh);
+            app.scans.set(system, fresh);
+            const d = diffSummary(old.record, fresh.record);
+            revalChanged.push(`${system} (+${d.added} / −${d.removed} arquivos)`);
+            app.log(`Base mudou em ${system}: +${d.added} / −${d.removed} arquivos. Lista atualizada.`, 'info');
+            scheduleRebuild();
+            app.emit('selection');
+          }
+          await saveScanCache(fresh.record);
+        } catch (e) {
+          if ((e as DOMException).name === 'AbortError') break;
+          app.log(`Não consegui conferir ${system}: ${(e as Error).message}`, 'warn');
+        } finally {
+          revalDone++;
+        }
+      }
+    } finally {
+      revalRunning = false;
+      if (!revalQueue.length || signal.aborted) {
+        if (revalChanged.length && !signal.aborted) toast(`A base mudou desde a última vez. Atualizei: ${revalChanged.join(', ')}.`, 'info');
+        revalChanged = [];
+        revalDone = 0;
+        revalTotal = 0;
+      }
+      renderReval();
+    }
+  }
+
+  function stopRevalidate() {
+    revalAbort?.abort();
+    revalQueue.length = 0;
+  }
+
+  async function rereadAll() {
+    if (!confirm('Reler a base inteira do disco? Isso apaga o cache e limpa a seleção. Com muitos jogos pode demorar.')) return;
+    stopRevalidate();
+    await deleteScanCache();
+    app.scans.clear();
+    app.selection.clear();
+    userCancelled = false;
+    afterSelectionChange();
+    scheduleRebuild();
+    void scanAll(true);
+  }
+
+  let scanAllRunning = false;
+  async function scanAll(force = false) {
+    if (scanAllRunning) return;
+    const todo = systemsForAll().filter((s) => !app.scans.has(s));
+    if (!todo.length) return;
+    scanAllRunning = true;
+    scanAbort = new AbortController();
+    batchTotal = todo.length;
+    batchDone = 0;
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        if (scanAbort.signal.aborted) break;
+        setStatus(`Lendo sistemas ${i + 1}/${todo.length}: ${todo[i]}…`);
+        await ensureScanned(todo[i], force);
+      }
+    } finally {
+      scanAllRunning = false;
+      batchTotal = 0;
+      batchDone = 0;
+      updateOverlay();
+      if (scanAbort.signal.aborted) toast('Leitura cancelada. Os sistemas já lidos continuam na lista; clique numa pill para ler o resto.', 'info');
+      setStatus('');
+    }
+  }
+
+  function setStatus(s: string) {
+    scanStatus = s;
+    status.textContent = s;
+  }
+
+  // ---------------------------------------------------------------- filtros
+
+  let searchTimer: ReturnType<typeof setTimeout>;
+  searchInput.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      search = searchInput.value.trim().toLowerCase();
+      rebuild(false);
+    }, 150);
+  });
+
+  function renderFilterRow() {
+    const onlyCb = h('input', { type: 'checkbox', checked: onlySelected });
+    onlyCb.addEventListener('change', () => ((onlySelected = onlyCb.checked), rebuild(false)));
+    setChildren(
+      filterRow,
+      select(
+        [
+          ['all', 'Mídia: todos'],
+          ['with', 'Com capa/vídeo'],
+          ['without', 'Sem mídia'],
+        ],
+        mediaFilter,
+        (v) => ((mediaFilter = v as MediaFilter), rebuild(false)),
+      ),
+      select(
+        [
+          ['all', 'Alvo: todos'],
+          ['missing', 'Ainda não estão no alvo'],
+          ['present', 'Já estão no alvo'],
+        ],
+        targetFilter,
+        (v) => ((targetFilter = v as TargetFilter), rebuild(false)),
+      ),
+      select(
+        [
+          ['name', 'Ordem: título'],
+          ['system', 'Ordem: sistema'],
+          ['size-desc', 'Maior primeiro'],
+          ['size-asc', 'Menor primeiro'],
+        ],
+        sort,
+        (v) => ((sort = v as Sort), rebuild(false)),
+      ),
+      h('label', { class: 'switch' }, onlyCb, h('span', null, 'Apenas selecionados')),
+    );
+  }
+
+  function renderPills() {
+    const sys = systemsAvailable();
+    const count = (s: string) => app.scans.get(s)?.games.length;
+    const selCount = (s: string) => app.selection.get(s)?.size ?? 0;
+    const pill = (value: string, label: string, n?: number, sel = 0) =>
+      h(
+        'button',
+        { class: `pill${systemFilter === value ? ' on' : ''}`, onclick: () => setSystem(value) },
+        label,
+        n !== undefined ? h('span', { class: 'n' }, n.toLocaleString('pt-BR')) : scanning.has(value) ? h('span', { class: 'n' }, '…') : '',
+        sel ? h('span', { class: 'n sel' }, `✓ ${sel}`) : '',
+      );
+    const all = systemsForAll();
+    const allLoaded = all.every((s) => app.scans.has(s));
+    const totalAll = all.reduce((a, s) => a + (count(s) ?? 0), 0);
+    setChildren(pills, sys.length > 1 ? pill('all', 'Todos', allLoaded ? totalAll : undefined) : '', ...sys.map((s) => pill(s, s, count(s), selCount(s))));
+  }
+
+  function setSystem(value: string) {
+    userCancelled = false;
+    systemFilter = value;
+    renderPills();
+    rebuild(false);
+    renderFooter();
+    if (value === 'all') void scanAll();
+    else void ensureScanned(value);
+  }
+
+  let rebuildRaf = 0;
+  function scheduleRebuild() {
+    if (rebuildRaf) return;
+    rebuildRaf = requestAnimationFrame(() => {
+      rebuildRaf = 0;
+      renderPills();
+      rebuild(true);
+    });
+  }
+
+  function rebuild(keepScroll: boolean) {
+    const names = systemFilter === 'all' ? systemsForAll() : [systemFilter];
+    const scans = names.map((s) => app.scans.get(s)).filter((s): s is SystemScan => !!s);
+    const out: Item[] = [];
+    for (const scan of scans) {
+      const sel = app.selection.get(scan.system);
+      for (const g of scan.games) {
+        if (search && !g.search.includes(search)) continue;
+        if (mediaFilter === 'with' && !(g.media.image || g.media.video || g.media.thumbnail || g.media.boxart || g.media.mix)) continue;
+        if (mediaFilter === 'without' && Object.keys(g.media).length > 0) continue;
+        if (targetFilter === 'missing' && g.target === 'yes') continue;
+        if (targetFilter === 'present' && g.target !== 'yes' && g.target !== 'diff') continue;
+        if (onlySelected && !sel?.has(g.id)) continue;
+        out.push({ scan, g });
+      }
+    }
+    const size = (it: Item) => it.g.romSize + it.g.mediaSize;
+    if (sort === 'size-desc') out.sort((a, b) => size(b) - size(a));
+    else if (sort === 'size-asc') out.sort((a, b) => size(a) - size(b));
+    else if (sort === 'system') out.sort((a, b) => a.scan.system.localeCompare(b.scan.system) || a.g.id - b.g.id);
+    else if (scans.length > 1) out.sort((a, b) => a.g.name.localeCompare(b.g.name, 'pt-BR', { sensitivity: 'base', numeric: true }));
+    items = out;
+    lastClicked = -1;
+    list.setItems(items, keepScroll);
+    const waiting = names.some((s) => !app.scans.has(s));
+    if (!app.base) list.el.setAttribute('data-empty', 'Escolha a pasta base (ex.: C:\\EASYROMS) na barra acima para listar os jogos.');
+    else if (!items.length && !waiting) list.el.setAttribute('data-empty', 'Nenhum jogo com esses filtros.');
+    else list.el.removeAttribute('data-empty');
+    listCount.textContent = ` · ${items.length.toLocaleString('pt-BR')}${waiting ? ' (carregando…)' : ''}`;
+    if (active && !items.includes(active)) {
+      const still = items.find((it) => it.g === active!.g);
+      if (still) active = still;
+    }
+    renderFooter();
+  }
+
+  // ---------------------------------------------------------------- linhas
+
+  function isSel(it: Item) {
+    return app.selection.get(it.scan.system)?.has(it.g.id) ?? false;
+  }
+
+  function renderRow(it: Item, i: number, el: HTMLElement) {
+    const { g, scan } = it;
+    const checked = isSel(it);
+    el.className = `vrow game${checked ? ' sel' : ''}${active?.g === g ? ' active' : ''}`;
+    const m = g.media;
+    const img = !!(m.image || m.thumbnail || m.boxart || m.mix);
+    const vid = !!m.video;
+    const whl = !!(m.marquee || m.wheel);
+    const tgt =
+      g.target === 'yes'
+        ? '<span class="badge yes">no alvo</span>'
+        : g.target === 'diff'
+          ? '<span class="badge err" title="Existe no alvo com tamanho diferente">diferente</span>'
+          : '<span class="muted">—</span>';
+    el.innerHTML =
+      `<span class="c-chk"><input type="checkbox"${checked ? ' checked' : ''}></span>` +
+      `<span class="c-title"><span class="t1"></span><span class="t2"></span></span>` +
+      `<span class="c-sys"><span class="badge sys"></span></span>` +
+      `<span class="c-media"><span class="mb${img ? ' on' : ''}">IMG</span><span class="mb${vid ? ' on' : ''}">VID</span><span class="mb${whl ? ' on' : ''}">WHL</span></span>` +
+      `<span class="c-size">${fmtBytes(gameCopySize(scan, g, app.settings.media))}</span>` +
+      `<span class="c-tgt">${tgt}</span>`;
+    const t1 = el.querySelector('.t1') as HTMLElement;
+    t1.textContent = g.kind === 'folder' ? `📁 ${g.name}` : g.name;
+    t1.title = g.name;
+    const t2 = el.querySelector('.t2') as HTMLElement;
+    t2.textContent = g.romFiles.length > 1 && g.kind === 'file' ? `${g.rel}  · +${g.romFiles.length - 1} arquivo(s)` : g.rel;
+    t2.title = g.romFiles.join('\n');
+    (el.querySelector('.badge.sys') as HTMLElement).textContent = scan.system;
+    const cb = el.querySelector('input') as HTMLInputElement;
+    cb.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggle(i, cb.checked, (e as MouseEvent).shiftKey);
+    });
+    el.onclick = (e) => {
+      const me = e as MouseEvent;
+      if (me.shiftKey || me.ctrlKey || me.metaKey) toggle(i, !isSel(it), me.shiftKey);
+      void setActive(i);
+      list.el.focus({ preventScroll: true });
+    };
+  }
+
+  function toggle(i: number, on: boolean, range: boolean) {
+    const apply = (k: number) => {
+      const it = items[k];
+      const s = app.selected(it.scan.system);
+      on ? s.add(it.g.id) : s.delete(it.g.id);
+    };
+    if (range && lastClicked >= 0) {
+      const [a, b] = lastClicked < i ? [lastClicked, i] : [i, lastClicked];
+      for (let k = a; k <= b; k++) apply(k);
+    } else apply(i);
+    lastClicked = i;
+    afterSelectionChange();
+  }
+
+  function afterSelectionChange() {
+    list.refresh();
+    renderFooter();
+    renderPills();
+    app.emit('selection');
+    if (onlySelected) rebuild(true);
+    if (active) updateInspectorSelButton();
+  }
+
+  // teclado: ↑/↓ muda o jogo ativo, espaço marca/desmarca
+  list.el.addEventListener('keydown', (e) => {
+    if (!items.length) return;
+    const idx = active ? items.indexOf(active) : -1;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = Math.max(0, Math.min(items.length - 1, idx + (e.key === 'ArrowDown' ? 1 : -1)));
+      void setActive(next);
+      list.scrollToIndex(next);
+    } else if (e.key === ' ' && idx >= 0) {
+      e.preventDefault();
+      toggle(idx, !isSel(items[idx]), e.shiftKey);
+    }
+  });
+
+  // ---------------------------------------------------------------- inspetor
+
+  function revokePreview() {
+    for (const u of previewUrls) URL.revokeObjectURL(u);
+    previewUrls = [];
+  }
+
+  function inspectorEmpty() {
+    revokePreview();
+    active = null;
+    setChildren(
+      inspector,
+      h(
+        'div',
+        { class: 'empty-state' },
+        h('div', { class: 'big-icon' }, '🎮'),
+        h('b', null, app.base ? 'Clique em um jogo para ver os detalhes' : 'Escolha a pasta base na barra acima'),
+        h('p', { class: 'muted small' }, 'Capa, vídeo, logo, sinopse e os arquivos que serão copiados aparecem aqui. Use ↑/↓ para navegar, espaço para marcar e Shift+clique para marcar um intervalo.'),
+      ),
+    );
+  }
+
+  let selBtn: HTMLButtonElement | null = null;
+  function updateInspectorSelButton() {
+    if (!selBtn || !active) return;
+    const sel = isSel(active);
+    selBtn.className = sel ? '' : 'primary';
+    selBtn.textContent = sel ? '✓ Selecionado · desmarcar' : '+ Selecionar este jogo';
+  }
+
+  async function setActive(i: number) {
+    const it = items[i];
+    if (!it) return;
+    active = it;
+    list.refresh();
+    revokePreview();
+    const { g, scan } = it;
+    const urls: string[] = [];
+    const url = async (rel?: string) => {
+      const info = rel ? scan.files.get(rel) : undefined;
+      if (!info) return null;
+      const u = URL.createObjectURL(await (await fileHandleFor(scan, rel!)).getFile());
+      urls.push(u);
+      return u;
+    };
+    const [cover, logo, video] = await Promise.all([
+      url(g.media.image ?? g.media.boxart ?? g.media.mix ?? g.media.thumbnail),
+      url(g.media.marquee ?? g.media.wheel),
+      url(g.media.video),
+    ]);
+    if (active !== it) {
+      for (const u of urls) URL.revokeObjectURL(u); // já trocou de jogo
+      return;
+    }
+    revokePreview();
+    previewUrls = urls;
+    const meta = g.meta?.fields ?? {};
+    const choice = app.settings.media;
+    const files: [string, string, number, boolean][] = [
+      ...g.romFiles.map((r): [string, string, number, boolean] => ['ROM', r, scan.files.get(r)?.size ?? 0, true]),
+      ...(Object.entries(g.media) as [MediaField, string][]).map(([f, r]): [string, string, number, boolean] => [f, r, scan.files.get(r)?.size ?? 0, choice[mediaCategory(f)]]),
+    ];
+    selBtn = h('button', { onclick: () => toggle(items.indexOf(it), !isSel(it), false) }) as HTMLButtonElement;
+    updateInspectorSelButton();
+    setChildren(
+      inspector,
+      h(
+        'div',
+        { class: 'ins-head' },
+        logo ? h('img', { src: logo, class: 'ins-logo', alt: 'logo' }) : '',
+        h('h2', null, g.name),
+        h(
+          'div',
+          { class: 'ins-tags' },
+          h('span', { class: 'badge sys' }, scan.system),
+          g.target === 'yes' ? h('span', { class: 'badge yes' }, 'já está no alvo') : g.target === 'diff' ? h('span', { class: 'badge err' }, 'no alvo com tamanho diferente') : h('span', { class: 'badge' }, 'não está no alvo'),
+          meta.releasedate ? h('span', { class: 'badge' }, meta.releasedate.slice(0, 4)) : '',
+          meta.genre ? h('span', { class: 'badge' }, meta.genre) : '',
+        ),
+      ),
+      h(
+        'div',
+        { class: 'ins-media' },
+        cover ? h('img', { src: cover, class: 'ins-cover', alt: 'capa' }) : h('div', { class: 'noimg' }, 'sem capa'),
+        video ? h('video', { src: video, controls: true, muted: true, loop: true, autoplay: true, playsInline: true, class: 'ins-video' }) : '',
+      ),
+      h(
+        'dl',
+        { class: 'ins-meta' },
+        meta.releasedate ? [h('dt', null, 'Lançamento'), h('dd', null, fmtDate(meta.releasedate))] : [],
+        meta.genre ? [h('dt', null, 'Gênero'), h('dd', null, meta.genre)] : [],
+        meta.developer ? [h('dt', null, 'Desenvolvedor'), h('dd', null, meta.developer)] : [],
+        meta.publisher ? [h('dt', null, 'Distribuidora'), h('dd', null, meta.publisher)] : [],
+        meta.players ? [h('dt', null, 'Jogadores'), h('dd', null, meta.players)] : [],
+      ),
+      meta.desc ? h('p', { class: 'ins-desc' }, meta.desc) : g.meta ? '' : h('p', { class: 'muted small' }, 'Sem entrada no gamelist.xml: o nome veio do arquivo.'),
+      h(
+        'div',
+        { class: 'ins-files' },
+        h('div', { class: 'ins-files-head' }, h('span', null, 'Arquivos que serão copiados'), h('b', null, fmtBytes(gameCopySize(scan, g, choice)))),
+        ...files.map(([kind, rel, size, on]) =>
+          h(
+            'div',
+            { class: `frow${on ? '' : ' off'}`, title: on ? rel : `${rel} (tipo de mídia desligado no rodapé)` },
+            h('span', { class: 'fk' }, kind),
+            h('span', { class: 'fp' }, rel),
+            h('span', { class: 'fs' }, fmtBytes(size)),
+          ),
+        ),
+      ),
+      h('div', { class: 'ins-actions' }, selBtn),
+    );
+  }
+
+  function fmtDate(s: string): string {
+    const m = /^(\d{4})(\d{2})(\d{2})/.exec(s);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : s;
+  }
+
+  // ---------------------------------------------------------------- rodapé
+
+  function selectedItems(): Item[] {
+    const out: Item[] = [];
+    for (const [system, ids] of app.selection) {
+      const scan = app.scans.get(system);
+      if (!scan) continue;
+      for (const id of ids) {
+        const g = scan.games[id];
+        if (g) out.push({ scan, g });
+      }
+    }
+    return out;
+  }
+
+  function renderMediaToggles() {
+    const m = app.settings.media;
+    const chip = (k: keyof MediaChoice, label: string, title: string) =>
+      h(
+        'button',
+        {
+          class: `mchip${m[k] ? ' on' : ''}`,
+          title,
+          onclick: () => {
+            m[k] = !m[k];
+            app.saveSettings();
+            renderMediaToggles();
+            list.refresh();
+            renderFooter();
+            if (active) void setActive(items.indexOf(active));
+          },
+        },
+        label,
+      );
+    setChildren(
+      fMedia,
+      h('span', { class: 'f-label' }, 'Incluir'),
+      chip('images', 'IMG', 'Capas e imagens'),
+      chip('videos', 'VID', 'Vídeos (ocupam muito espaço)'),
+      chip('marquees', 'WHL', 'Logos, wheels e marquees'),
+      chip('manuals', 'PDF', 'Manuais'),
+    );
+  }
+
+  function renderSpaceBody() {
+    const sp = app.spaceFor();
+    const reserveRow = h('label', null, 'Reserva de segurança (%)', numberInput(app.settings.reservePct, (v) => ((app.settings.reservePct = v), app.saveSettings(), renderFooter()), { min: 0, max: 50, step: 1 }));
+    const manualForm = h(
+      'div',
+      { class: 'popform' },
+      h('label', null, 'Capacidade do cartão (GB)', numberInput(sp.capacityGB, (v) => (app.setSpace({ ...app.spaceFor(), capacityGB: v }), renderFooter()), { min: 0, step: 1 })),
+      h('label', null, 'Espaço livre agora (GB)', numberInput(sp.freeGB, (v) => (app.setSpace({ ...app.spaceFor(), freeGB: v }), renderFooter()), { min: 0, step: 0.1 })),
+      reserveRow,
+    );
+    if (!app.target) return setChildren(fSpaceBody, h('p', { class: 'muted small' }, 'Escolha a pasta alvo na barra acima para ler o espaço do cartão.'));
+    if (app.diskApi === false) {
+      return setChildren(
+        fSpaceBody,
+        h('p', { class: 'warn small' }, '⚠ Leitura automática indisponível: abra o app com "npm run dev" para ler o cartão sozinho. Por enquanto, informe à mão (obrigatório).'),
+        manualForm,
+        h('p', { class: 'muted small' }, 'Veja no Explorador: botão direito em F:\\ → Propriedades. Durante a cópia o livre é estimado descontando o que já foi gravado.'),
+      );
+    }
+    const d = app.disk;
+    const select = h(
+      'select',
+      { onchange: (e: Event) => void app.chooseDrive((e.target as HTMLSelectElement).value) },
+      h('option', { value: '' }, app.diskBusy ? 'Detectando…' : '— escolha o drive do cartão —'),
+      ...app.drives.map((x) =>
+        h('option', { value: x.root, selected: d?.root === x.root }, `${x.root}${x.label ? ` ${x.label}` : ''} · ${fmtBytes(x.freeBytes)} livres de ${fmtBytes(x.totalBytes)}`),
+      ),
+    );
+    const s2 = app.space();
+    setChildren(
+      fSpaceBody,
+      h(
+        'div',
+        { class: 'popform' },
+        h('label', null, 'Drive do alvo', select),
+        reserveRow,
+      ),
+      d
+        ? h(
+            'p',
+            { class: 'small' },
+            `${d.auto ? '✔ Detectado automaticamente' : '✔ Escolhido por você'}: ${app.driveName(d.root)} · livre ${fmtBytes(d.freeBytes)} de ${fmtBytes(d.totalBytes)} · reserva ${fmtBytes(s2.reserveBytes)} · lido às ${d.at.toLocaleTimeString('pt-BR')}`,
+          )
+        : h('p', { class: 'warn small' }, app.diskBusy ? 'Procurando o cartão…' : app.diskError || '⚠ Obrigatório: escolha o drive do cartão.'),
+      app.diskError && d ? h('p', { class: 'err small' }, app.diskError) : null,
+      h(
+        'div',
+        { class: 'row' },
+        h('button', { class: 'small', disabled: app.diskBusy, onclick: () => void app.detectDisk() }, '🔍 Detectar de novo'),
+        h('button', { class: 'small', disabled: !d || app.diskBusy, onclick: () => void app.refreshDisk() }, '↻ Reler espaço'),
+      ),
+      h('p', { class: 'muted small' }, 'A cópia só começa com o espaço conhecido. Antes de cada jogo o livre é relido; se o próximo não couber (respeitando a reserva), a fila pausa.'),
+    );
+  }
+
+  function renderFooter() {
+    const sel = selectedItems();
+    const bytes = sel.reduce((s, it) => s + gameCopySize(it.scan, it.g, app.settings.media), 0);
+    fCount.textContent = `${sel.length.toLocaleString('pt-BR')} ${sel.length === 1 ? 'jogo selecionado' : 'jogos selecionados'}`;
+    fSize.textContent = fmtBytes(bytes);
+
+    const sp = app.space();
+    const queued = app.queue.pendingBytes();
+    const capacity = sp.totalBytes;
+    const free = sp.freeBytes;
+    const reserve = sp.reserveBytes;
+    const usable = sp.usableBytes;
+    const over = sp.known && queued + bytes > usable;
+    fSpaceSummary.textContent = sp.known
+      ? (over ? `faltam ${fmtBytes(queued + bytes - usable)}` : `${fmtBytes(usable - queued - bytes)} sobrando`) + (app.disk ? ` · ${app.disk.root}` : ' · manual')
+      : app.diskBusy
+        ? 'detectando…'
+        : '⚠ obrigatório ▸';
+    fSpaceSummary.className = over || !sp.known ? 'err' : '';
+    const pct = (n: number) => (capacity > 0 ? Math.min(100, (n / capacity) * 100) : 0);
+    setChildren(
+      fSpaceBar,
+      capacity > 0
+        ? [
+            h('i', { class: 'used', style: `width:${pct(capacity - free)}%` }),
+            h('i', { class: 'queued', style: `width:${pct(queued)}%` }),
+            h('i', { class: `sel${over ? ' over' : ''}`, style: `width:${pct(bytes)}%` }),
+            h('i', { class: 'reserve', style: `width:${pct(reserve)}%` }),
+          ]
+        : [],
+    );
+    fSpace.title = sp.known ? `Livre ${fmtBytes(free)} · reserva ${fmtBytes(reserve)} · na fila ${fmtBytes(queued)} · seleção ${fmtBytes(bytes)}` : 'Clique para informar o espaço do cartão';
+
+    fClear.disabled = !sel.length;
+    fAdd.disabled = !sel.length || !app.target;
+    fAdd.textContent = app.settings.move ? 'Mover para a fila →' : 'Adicionar à fila de cópia →';
+    fAdd.title = app.target ? '' : 'Escolha a pasta alvo na barra acima';
+
+    const one = systemFilter !== 'all' ? systemFilter : null;
+    const presentSel = sel.filter((it) => it.g.target === 'yes' || it.g.target === 'diff').length;
+    setChildren(
+      fMoreBody,
+      h('button', { disabled: !sel.length, onclick: () => ((fMore.open = false), exportGamelist()) }, '⬇ Baixar gamelist.xml da seleção (dry-run)'),
+      h('button', { disabled: !one || !app.target, onclick: () => ((fMore.open = false), void regenerate(one!)), title: one ? '' : 'Escolha um sistema nas pills' }, `♻ Recriar gamelist.xml do alvo${one ? ` · ${one}` : ' (escolha um sistema)'}`),
+      h('button', { disabled: !one || !app.target || app.mode === 'single', onclick: () => ((fMore.open = false), void copyWholeFolder(one!)), title: 'Copia a pasta como está (ex.: bios), com o gamelist.xml original' }, `📁 Copiar a pasta inteira${one ? ` · ${one}` : ' (escolha um sistema)'} → fila`),
+      h('button', { disabled: !one, onclick: () => ((fMore.open = false), void ensureScanned(one!, true)) }, `⟳ Reler pasta da base${one ? ` · ${one}` : ''}`),
+      h('button', { disabled: !app.base, onclick: () => ((fMore.open = false), void rereadAll()), title: 'Ignora o cache e lê tudo do disco de novo' }, '⟳ Reler a base inteira (ignorar cache)'),
+      h('button', { class: 'danger', disabled: !presentSel, onclick: () => ((fMore.open = false), void removeFromTarget()) }, `🗑 Remover ${presentSel || ''} selecionado(s) do alvo`),
+    );
+  }
+
+  function clearSelection() {
+    app.selection.clear();
+    afterSelectionChange();
+  }
+
+  // ---------------------------------------------------------------- ações
+
+  function groupBySystem(list: Item[]) {
+    const m = new Map<string, Item[]>();
+    for (const it of list) {
+      if (!m.has(it.scan.system)) m.set(it.scan.system, []);
+      m.get(it.scan.system)!.push(it);
+    }
+    return m;
+  }
+
+  async function addToQueue() {
+    if (!app.target) return;
+    const sel = selectedItems();
+    if (!sel.length) return;
+    if (app.settings.move && app.base && !(await ensurePermission(app.base, 'readwrite'))) return toast('Modo mover precisa de permissão de escrita na base.', 'error');
+    const dry = app.settings.queue.dryRun;
+    let added = 0;
+    const bySys = groupBySystem(sel);
+    for (const [system, group] of bySys) {
+      const dst = await app.targetDirFor(system, !dry);
+      added += app.queue.add(group.map((it) => planGame(it.scan, it.g, dst, app.settings.media, app.settings.move)));
+    }
+    app.log(`${added} jogo(s) adicionados à fila (${[...bySys.keys()].join(', ')}).`, 'info');
+    toast(`${added} jogo(s) na fila de cópia. Acompanhe na aba 2 (Fila).`, 'ok');
+    app.selection.clear();
+    afterSelectionChange();
+    app.emit('jobs');
+  }
+
+  function exportGamelist() {
+    const bySys = groupBySystem(selectedItems());
+    for (const [system, group] of bySys) {
+      downloadText(`gamelist-${system}.xml`, gamelistForGames(group.map((it) => it.g), (f) => app.settings.media[mediaCategory(f)], app.settings.gamelist.lean));
+    }
+    app.log(`gamelist.xml exportado (dry-run): ${[...bySys.keys()].join(', ')}.`, 'ok');
+  }
+
+  async function copyWholeFolder(system: string) {
+    if (!app.base || !app.target) return;
+    if (app.settings.move && !(await ensurePermission(app.base, 'readwrite'))) return toast('Modo mover precisa de permissão de escrita na base.', 'error');
+    try {
+      const src = await app.base.getDirectoryHandle(system);
+      const dst = await app.targetDirFor(system, !app.settings.queue.dryRun);
+      setStatus(`Listando ${system} para cópia completa…`);
+      const added = app.queue.add([await planFolderCopy(src, dst, system, app.settings.move)]);
+      app.log(`Pasta inteira ${system} adicionada à fila.`, 'info');
+      toast(added ? `Pasta ${system} inteira na fila de cópia.` : `A pasta ${system} já estava na fila.`, 'ok');
+      app.emit('jobs');
+    } catch (e) {
+      toast(`Erro em ${system}: ${(e as Error).message}`, 'error');
+    } finally {
+      setStatus('');
+    }
+  }
+
+  async function regenerate(system: string) {
+    const dst = await app.targetDirFor(system, false);
+    if (!dst) return toast(`A pasta ${system} não existe no alvo.`, 'error');
+    if (!confirm(`Recriar ${system}/gamelist.xml no alvo a partir dos jogos que existem lá?\n\n${app.settings.gamelist.backup ? 'O atual será salvo como gamelist.xml.bak.' : 'Sem backup (opção desligada).'}`)) return;
+    try {
+      if (!(await ensurePermission(dst, 'readwrite'))) return;
+      const r = await regenerateDestination(dst, system, app.scans.get(system) ?? null, { ...app.settings.gamelist, dryRun: false }, (m) => setStatus(`${system}: ${m}`));
+      app.log(`gamelist.xml recriado em ${system}: ${r.total} jogo(s).`, 'ok');
+      toast(`gamelist.xml de ${system} recriado (${r.total} jogos).`, 'ok');
+    } catch (e) {
+      toast(`Erro: ${(e as Error).message}`, 'error');
+    } finally {
+      setStatus('');
+    }
+  }
+
+  async function removeFromTarget() {
+    const sel = selectedItems().filter((it) => it.g.target === 'yes' || it.g.target === 'diff');
+    if (!sel.length) return;
+    if (!confirm(`Apagar ${sel.length} jogo(s) (ROM + mídia) do ALVO?\n\nA base não é alterada. Não dá para desfazer.`)) return;
+    for (const [system, group] of groupBySystem(sel)) {
+      try {
+        const dst = await app.targetDirFor(system, false);
+        if (!dst) continue;
+        setStatus(`Lendo ${system} no alvo…`);
+        const dstScan = await scanSystem(dst, system);
+        const byRel = new Map(dstScan.games.map((g) => [g.rel.toLowerCase(), g]));
+        const targets = group.map((it) => byRel.get(it.g.rel.toLowerCase())).filter((g): g is Game => !!g);
+        const n = await removeFromDestination(dstScan, targets, { ...app.settings.gamelist, dryRun: false }, (m) => app.log(m, 'warn'));
+        app.log(`Removidos ${targets.length} jogo(s) (${n} arquivos) de ${system} no alvo.`, 'ok');
+        const scan = app.scans.get(system);
+        if (scan) await compareWithTarget(scan, dst);
+      } catch (e) {
+        toast(`Erro em ${system}: ${(e as Error).message}`, 'error');
+      }
+    }
+    setStatus('');
+    toast(`${sel.length} jogo(s) removidos do alvo.`, 'ok');
+    app.selection.clear();
+    afterSelectionChange();
+    rebuild(true);
+  }
+
+  /** Depois que a fila termina, atualiza o status "no alvo" dos sistemas carregados. */
+  async function refreshTargets() {
+    for (const [system, scan] of app.scans) await compareWithTarget(scan, await app.targetDirFor(system, false));
+    rebuild(true);
+  }
+
+  // ---------------------------------------------------------------- API
+
+  function open(system?: string) {
+    app.goto(1);
+    const avail = systemsAvailable();
+    setSystem(system ?? (avail.length === 1 ? avail[0] : 'all'));
+    list.el.focus({ preventScroll: true });
+  }
+
+  app.on('baseInfo', () => {
+    renderPills();
+    rebuild(false);
+  });
+  app.on('folders', () => {
+    renderPills();
+    inspectorEmpty();
+    rebuild(false);
+    renderSpaceBody();
+  });
+  app.on('jobs', () => app.step === 1 && renderFooter());
+  app.on('disk', () => (renderSpaceBody(), renderFooter()));
+  app.on('queueState', () => app.queue.state === 'finished' && void refreshTargets());
+  // modo mover tira arquivos da base: confere de novo os sistemas afetados
+  app.on('queueState', () => {
+    if (app.queue.state !== 'finished') return;
+    const moved = new Set(app.queue.jobs.filter((j) => j.move && j.status === 'verified').map((j) => j.system));
+    for (const sys of moved) {
+      const sc = app.scans.get(sys);
+      if (sc) {
+        sc.fromCache = true;
+        queueRevalidate(sys);
+      }
+    }
+  });
+  app.on('step', () => {
+    if (app.step !== 1) return;
+    renderFooter();
+    if (!scanStatus && !userCancelled && systemFilter === 'all' && app.base) void scanAll();
+  });
+  app.on('settings', () => app.step === 1 && renderFooter());
+
+  renderFilterRow();
+  renderPills();
+  renderMediaToggles();
+  renderSpaceBody();
+  inspectorEmpty();
+  rebuild(false);
+
+  return { el: root, open };
+}
