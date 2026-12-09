@@ -9,7 +9,7 @@
   Copia jogos para o cartão SD <b>devagar, com segurança e com verificação</b>, e gera um <code>gamelist.xml</code> enxuto.
 </p>
 
-<p align="center"><code>v0.2.3</code> · app desktop para Windows (Tauri)</p>
+<p align="center"><code>v0.2.4</code> · app desktop para Windows (Tauri)</p>
 
 ---
 
@@ -157,6 +157,35 @@ Acontece se a cópia foi interrompida antes de gravar o gamelist, se ele foi apa
 
 Copiar de novo também resolve: com *Pular arquivos que já existem* ligado (padrão), o que já está no cartão é pulado e o `gamelist.xml` é gravado no fim.
 
+## Ritmo e segurança (opções da fila)
+
+Ficam na aba *2. Fila & gamelist.xml*, no painel **Ritmo e segurança**. Mudanças durante a cópia valem a partir do próximo arquivo. Os valores "para cartão frágil" servem para cartões baratos, leitores USB simples ou cartões que já deram problema.
+
+### Ritmo de escrita
+
+| Opção | O que faz | Padrão | Para cartão frágil | Risco |
+| --- | --- | --- | --- | --- |
+| **Pausa entre arquivos** | Espera entre um arquivo e outro do mesmo jogo (ROM, `.bin`, capa, vídeo). | 250 ms | 500 ms a 1 s | Nenhum; só deixa a cópia mais lenta. |
+| **Pausa entre jogos** | Espera depois de terminar um jogo, antes do próximo. É quando o cartão "respira" e o espaço livre é relido. | 500 ms | 1 a 2 s | Nenhum; só deixa a cópia mais lenta. |
+| **Limite de velocidade** | Teto de MB/s na gravação. Evita rajadas longas que esquentam o cartão e o leitor. | sem limite | 5 a 10 MB/s | Nenhum; cópias grandes demoram mais. |
+| **Bloco de escrita** | Tamanho de cada pedaço lido da base e gravado no cartão. Blocos menores respondem mais rápido a Pausar/Cancelar; maiores têm menos sobrecarga. | 1 MB | 1 MB | Nenhum para os dados; 256 KB deixa a cópia um pouco mais lenta. |
+
+### Integridade
+
+- **Verificar tamanho em bytes após cada arquivo** (padrão: ligado). Depois de gravar, confere se o arquivo no cartão tem exatamente o tamanho da origem. Se não bater, o arquivo dá erro e o jogo não entra no gamelist. O app já confere o tamanho ao renomear o temporário; esta opção faz uma segunda conferência no arquivo final. **Recomendado: sempre ligado.** Desligar só economiza alguns milissegundos por arquivo.
+- **Pular arquivos que já existem com o mesmo tamanho** (padrão: ligado). Se o arquivo já está no cartão com o mesmo tamanho, ele não é gravado de novo. É o que permite retomar uma cópia interrompida e "copiar de novo" só para gerar o gamelist, sem regravar tudo. **Recomendado: ligado**, porque poupa o cartão. Risco: um arquivo do mesmo tamanho mas com conteúdo diferente (raro) não é substituído; nesse caso, apague-o do alvo e copie de novo.
+- **Dry-run** (padrão: desligado; volta a desligar ao abrir o app). Roda a fila inteira **sem gravar nada** no cartão: confere o espaço, simula os jogos e mostra o `gamelist.xml` que seria gerado (aba *gamelist.xml*). Use para testar uma seleção grande antes. Risco: nenhum.
+- **Modo MOVER** (padrão: desligado; **nunca volta ligado sozinho**). ⚠️ **Cuidado: apaga os arquivos da BASE.** Depois que todos os arquivos de um jogo são copiados e verificados no cartão, eles são apagados da base, e o jogo sai do `gamelist.xml` da base. Pede confirmação ao ligar e vale só para os jogos adicionados à fila depois disso.
+  - **Risco alto:** a verificação é por tamanho, não por conteúdo. Um cartão com defeito ou falsificado (que mente a capacidade) pode gravar dados corrompidos com o tamanho certo, e aí a única cópia boa já foi apagada. Não dá para desfazer pelo app.
+  - **Recomendado: deixar desligado.** Use só se a base tiver outro backup, e de preferência teste antes com poucos jogos.
+
+### gamelist.xml
+
+- **Gravar a cada N jogos** (padrão: 50). Atualiza o `gamelist.xml` do cartão a cada N jogos concluídos, além de ao pausar, cancelar e terminar. Assim, se a energia cair ou o cartão for removido, só os últimos jogos ficam fora do gamelist (e dá para recriá-lo com *Mais ações → Recriar gamelist.xml do alvo*). `0` grava só ao pausar/cancelar/terminar. Para cartão frágil: 50 está bom; valores muito baixos regravam o gamelist com mais frequência.
+- **Enxuto** (padrão: ligado). Mantém só os campos que o EmulationStation usa (nome, sinopse, mídias, nota, data, desenvolvedora, gênero, jogadores...) e descarta IDs de scraper, CRC etc. O arquivo fica menor e carrega mais rápido no console. Risco: nenhum para o console; os campos descartados continuam no gamelist da base.
+- **Backup gamelist.xml → gamelist.xml.bak** (padrão: ligado). Antes da primeira gravação na sessão, copia o `gamelist.xml` do cartão para `gamelist.xml.bak`. **Recomendado: ligado**; é o seu "desfazer" se algo sair errado.
+- **Renomear gamelist.db do alvo para .bak** (padrão: ligado). Algumas versões do EmulationStation guardam um cache em `gamelist.db` e ignoram o XML enquanto ele existe. Renomear força o console a reconstruir a lista a partir do `gamelist.xml` novo. **Recomendado: ligado.** Risco: na primeira abertura depois disso, o console pode demorar um pouco mais para montar a lista.
+
 ## gamelist.xml e gamelist.db
 
 - O `gamelist.xml` do destino é **mesclado**: jogos que já estavam no cartão continuam lá, e os novos entram ou são atualizados. Ele é gravado a cada N jogos (configurável), ao pausar, ao cancelar e ao terminar.
@@ -224,6 +253,7 @@ tests/                    # vitest + jsdom com backend de arquivos simulado em m
 
 ## Versões
 
+- **0.2.4**: ajuda ganha a aba *Ritmo e segurança*, com cada opção da fila, valores para cartão frágil e riscos (em destaque o modo MOVER).
 - **0.2.3**: ajuda ganha as abas *Comandos* (todos os itens de Mais ações, com quando usar e riscos) e *gamelist.xml*; "Baixar gamelist" usa o "Salvar como" do Windows.
 - **0.2.2**: ajuda em 3 abas, logo com fundo transparente, pastas `tools`/`backup`/`alg`/`boot` escondidas, abertura pelo cache sem tela de leitura.
 - **0.2.1**: botão **? Ajuda** (abre estas seções numa janela), log em dock minimizável no rodapé, saves (`.srm`, `.state*`) fora da lista, abertura pelo cache bem mais rápida, "no alvo" refeito ao trocar o alvo.

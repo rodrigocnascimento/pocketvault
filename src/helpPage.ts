@@ -1,4 +1,4 @@
-// Página de ajuda: cinco abas (mesmo estilo das abas do app), uma seção do README em cada.
+// Página de ajuda: seis abas (mesmo estilo das abas do app), uma seção do README em cada.
 
 import './styles.css';
 import { marked } from 'marked';
@@ -8,8 +8,9 @@ const SECTIONS = [
   { id: 'primeiro-uso', tab: '1. Primeiro uso', title: 'Primeiro uso, passo a passo' },
   { id: 'como-funciona', tab: '2. Como funciona', title: 'Como funciona' },
   { id: 'comandos', tab: '3. Comandos', title: 'Comandos (Mais ações)' },
-  { id: 'gamelist', tab: '4. gamelist.xml', title: 'gamelist.xml e gamelist.db' },
-  { id: 'varios-arquivos', tab: '5. Jogos com vários arquivos', title: 'Jogos com vários arquivos' },
+  { id: 'ritmo', tab: '4. Ritmo e segurança', title: 'Ritmo e segurança (opções da fila)' },
+  { id: 'gamelist', tab: '5. gamelist.xml', title: 'gamelist.xml e gamelist.db' },
+  { id: 'varios-arquivos', tab: '6. Jogos com vários arquivos', title: 'Jogos com vários arquivos' },
 ];
 
 /** Corpo do "## título" até o próximo "## " (sem o próprio título, que vira o cabeçalho da página). */

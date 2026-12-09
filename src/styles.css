@@ -389,3 +389,7 @@ body.help-page #help { display: flex; flex-direction: column; height: 100vh; }
 .help-body a { color: #86efac; }
 .thead .revalstatus, .thead .scanstatus { text-transform: none; letter-spacing: 0; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-left: 14px; }
 .thead .revalstatus:empty, .thead .scanstatus:empty { display: none; }
+.help-body table { width: 100%; border-collapse: collapse; margin: 6px 0 22px; font-size: 13.5px; line-height: 1.55; }
+.help-body th, .help-body td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+.help-body th { color: var(--text); font-weight: 600; background: var(--panel2); }
+.help-body td:first-child { color: var(--text); white-space: nowrap; }
