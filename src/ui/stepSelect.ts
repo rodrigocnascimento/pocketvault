@@ -9,7 +9,8 @@ import { scanSystem, compareWithTarget, scanFromCache, filePathFor } from '../sc
 import type { Game, SystemScan } from '../scan/types';
 import { gameCopySize, mediaCategory, planFolderCopy, planGame, type MediaChoice } from '../queue/planner';
 import { gamelistForGames, regenerateDestination, removeFromDestination } from '../gamelist/writer';
-import { downloadText, fmtBytes, sleep } from '../util/format';
+import { fmtBytes, sleep } from '../util/format';
+import { saveTextAs } from './saveFile';
 import { deleteScanCache, diffSummary, loadScanCache, sameIndex, saveScanCache } from '../scan/scanCache';
 import { fsb, tryGetDir } from '../fs/access';
 import type { MediaField } from '../xml/gamelist';
@@ -842,7 +843,7 @@ export function stepSelect(app: App) {
     const presentSel = sel.filter((it) => it.g.target === 'yes' || it.g.target === 'diff').length;
     setChildren(
       fMoreBody,
-      h('button', { disabled: !sel.length, onclick: () => ((fMore.open = false), exportGamelist()) }, '⬇ Baixar gamelist.xml da seleção (dry-run)'),
+      h('button', { disabled: !sel.length, onclick: () => ((fMore.open = false), void exportGamelist()) }, '⬇ Baixar gamelist.xml da seleção (dry-run)'),
       h('button', { disabled: !one || !app.target, onclick: () => ((fMore.open = false), void regenerate(one!)), title: one ? '' : 'Escolha um sistema nas pills' }, `♻ Recriar gamelist.xml do alvo${one ? ` · ${one}` : ' (escolha um sistema)'}`),
       h('button', { disabled: !one || !app.target || app.mode === 'single', onclick: () => ((fMore.open = false), void copyWholeFolder(one!)), title: 'Copia a pasta como está (ex.: bios), com o gamelist.xml original' }, `📁 Copiar a pasta inteira${one ? ` · ${one}` : ' (escolha um sistema)'} → fila`),
       h('button', { disabled: !one, onclick: () => ((fMore.open = false), void ensureScanned(one!, true)) }, `⟳ Reler pasta da base${one ? ` · ${one}` : ''}`),
@@ -885,12 +886,18 @@ export function stepSelect(app: App) {
     app.emit('jobs');
   }
 
-  function exportGamelist() {
+  async function exportGamelist() {
     const bySys = groupBySystem(selectedItems());
-    for (const [system, group] of bySys) {
-      downloadText(`gamelist-${system}.xml`, gamelistForGames(group.map((it) => it.g), (f) => app.settings.media[mediaCategory(f)], app.settings.gamelist.lean));
+    const saved: string[] = [];
+    try {
+      for (const [system, group] of bySys) {
+        const xml = gamelistForGames(group.map((it) => it.g), (f) => app.settings.media[mediaCategory(f)], app.settings.gamelist.lean);
+        if (await saveTextAs(`gamelist-${system}.xml`, xml)) saved.push(system);
+      }
+    } catch (e) {
+      toast(`Erro ao salvar: ${(e as Error).message}`, 'error');
     }
-    app.log(`gamelist.xml exportado (dry-run): ${[...bySys.keys()].join(', ')}.`, 'ok');
+    if (saved.length) app.log(`gamelist.xml exportado (dry-run): ${saved.join(', ')}.`, 'ok');
   }
 
   async function copyWholeFolder(system: string) {

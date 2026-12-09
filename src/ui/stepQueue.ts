@@ -6,7 +6,8 @@ import { h, setChildren, select, checkbox, numberInput, toast } from './dom';
 import { VirtualList } from './virtualList';
 import type { Job, JobStatus } from '../queue/types';
 import { flushJobs } from '../gamelist/writer';
-import { downloadText, fmtBytes, fmtDuration } from '../util/format';
+import { fmtBytes, fmtDuration } from '../util/format';
+import { saveTextAs } from './saveFile';
 
 const STATUS_LABEL: Record<JobStatus, string> = {
   pending: 'pendente',
@@ -299,7 +300,7 @@ export function stepQueue(app: App): HTMLElement {
               (v) => ((previewSystem = v), (previewXml = ''), void buildPreview()),
             ),
             h('button', { onclick: () => void buildPreview() }, '⟳ Gerar prévia'),
-            h('button', { disabled: !previewXml, onclick: () => (downloadText(`gamelist-${previewSystem}.xml`, previewXml), toast(`gamelist-${previewSystem}.xml baixado`, 'ok')) }, '⬇ Baixar'),
+            h('button', { disabled: !previewXml, onclick: async () => { if (await saveTextAs(`gamelist-${previewSystem}.xml`, previewXml)) toast(`gamelist-${previewSystem}.xml salvo`, 'ok'); } }, '⬇ Baixar'),
           )
         : h('p', { class: 'muted' }, 'Nenhum jogo na fila ainda.'),
       previewXml

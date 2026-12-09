@@ -9,7 +9,7 @@
   Copia jogos para o cartão SD <b>devagar, com segurança e com verificação</b>, e gera um <code>gamelist.xml</code> enxuto.
 </p>
 
-<p align="center"><code>v0.2.2</code> · app desktop para Windows (Tauri)</p>
+<p align="center"><code>v0.2.3</code> · app desktop para Windows (Tauri)</p>
 
 ---
 
@@ -108,6 +108,55 @@ A varredura é feita em Rust, que já traz os tamanhos junto com a listagem. Dep
 - **Mais ações → Reler a base inteira** ignora o cache. Trocar de pasta base apaga o cache antigo.
 - Limitação: um arquivo trocado por outro **com o mesmo nome** passa despercebido pela conferência rápida. Nesse caso, use *Reler pasta da base*.
 
+## Comandos (Mais ações)
+
+O menu **Mais ações ▾** fica no rodapé da aba *1. Pastas e jogos*. Os comandos marcados com "escolha um sistema" só ficam ativos com um sistema escolhido nas pills (não em *Todos*).
+
+### ⬇ Baixar gamelist.xml da seleção (dry-run)
+
+- **O que faz:** monta o `gamelist.xml` só com os jogos selecionados (respeitando os botões `IMG`/`VID`/`WHL`/`PDF`) e abre o "Salvar como" do Windows. Um arquivo por sistema (`gamelist-psx.xml`...).
+- **Quando usar:** para conferir o XML antes de copiar, ou para montar um gamelist à mão.
+- **Risco:** nenhum. Não grava nada no cartão.
+
+### ♻ Recriar gamelist.xml do alvo (escolha um sistema)
+
+- **O que faz:** varre a pasta do sistema no cartão e monta um `gamelist.xml` novo com os jogos que **estão lá**. Nomes, sinopses e demais dados vêm do gamelist da base; se não houver, do gamelist atual do cartão; se também não houver, do nome limpo do arquivo. Mídia só entra se o arquivo existir no cartão.
+- **Quando usar:** quando o gamelist do cartão sumiu, ficou incompleto ou está bagunçado.
+- **Risco:** baixo. O gamelist atual vira `gamelist.xml.bak` (com *Backup* ligado, o padrão) e o `gamelist.db` vira `gamelist.db.bak`.
+
+### 📁 Copiar a pasta inteira → fila (escolha um sistema)
+
+- **O que faz:** põe na fila a pasta do sistema inteira, como está na base, incluindo o `gamelist.xml` original (copiado por último). Passa pela mesma fila: um arquivo por vez, verificação, checagem de espaço.
+- **Quando usar:** para pastas que não são de jogos soltos, como `bios`, ou quando você quer o sistema completo no cartão.
+- **Risco:** ocupa bastante espaço; a fila não começa se não couber. O `gamelist.xml` do cartão é substituído pelo da base.
+
+### ⟳ Reler pasta da base (escolha um sistema)
+
+- **O que faz:** lê de novo, direto do disco, a pasta desse sistema na base, ignorando o cache.
+- **Quando usar:** depois de adicionar, trocar ou apagar ROMs nessa pasta e a lista não refletir a mudança (ex.: um arquivo trocado por outro com o mesmo nome).
+- **Risco:** nenhum, mas a seleção desse sistema é limpa.
+
+### ⟳ Reler a base inteira (ignorar cache)
+
+- **O que faz:** apaga o cache e lê todos os sistemas do disco de novo.
+- **Quando usar:** se a lista parecer errada em vários sistemas, ou depois de grandes mudanças na base.
+- **Risco:** nenhum, mas toda a seleção é limpa e a leitura leva mais tempo que a abertura pelo cache.
+
+### 🗑 Remover selecionado(s) do alvo
+
+- **O que faz:** apaga do **cartão** os jogos selecionados que estão lá (ROM, arquivos ligados como `.bin`/discos e mídias) e tira as entradas do `gamelist.xml` do cartão. Pede confirmação.
+- **Quando usar:** para liberar espaço ou trocar jogos.
+- **Risco:** **não dá para desfazer** no cartão. A base nunca é alterada, então dá para copiar de novo.
+
+### Copiei os jogos, mas o gamelist.xml não foi gerado
+
+Acontece se a cópia foi interrompida antes de gravar o gamelist, se ele foi apagado ou se os jogos foram copiados por fora (pelo Explorador, por exemplo). Não precisa copiar nada de novo:
+
+1. Escolha o sistema na pill (ex.: `psx`).
+2. Use **Mais ações → ♻ Recriar gamelist.xml do alvo**.
+
+Copiar de novo também resolve: com *Pular arquivos que já existem* ligado (padrão), o que já está no cartão é pulado e o `gamelist.xml` é gravado no fim.
+
 ## gamelist.xml e gamelist.db
 
 - O `gamelist.xml` do destino é **mesclado**: jogos que já estavam no cartão continuam lá, e os novos entram ou são atualizados. Ele é gravado a cada N jogos (configurável), ao pausar, ao cancelar e ao terminar.
@@ -115,7 +164,7 @@ A varredura é feita em Rust, que já traz os tamanhos junto com a listagem. Dep
 - Formato UTF-8, com escape correto (`&` → `&amp;` etc.) e caminhos relativos `./jogo.chd` e `./downloaded_images/...`.
 - Modo enxuto: mantém `path, name, desc, image, video, marquee, thumbnail, rating, releasedate, developer, publisher, genre, players` e campos parecidos. Descarta IDs de scraper, CRC etc.
 - Backup automático: `gamelist.xml.bak` na primeira gravação da sessão.
-- **Recriar gamelist do destino**: varre o que existe no cartão e monta o XML com os metadados da base. Se não achar, usa o gamelist atual do cartão. Se também não achar, usa o nome limpo do arquivo.
+- **Recriar gamelist do destino**: veja *Comandos (Mais ações)*.
 - **gamelist.db**: algumas versões do EmulationStation guardam um cache em `gamelist.db`. O app não tenta escrever esse banco. Quando o `gamelist.xml` é regravado, o `gamelist.db` do destino é renomeado para `gamelist.db.bak` (opção ligada por padrão), para o frontend reconstruir o cache a partir do XML.
 - Sem `gamelist.xml` na origem, as ROMs são listadas do mesmo jeito. O nome vem do arquivo (sem extensão e sem tags como `(USA)` e `[!]`), e a mídia é vinculada pelo nome em pastas como `images`, `downloaded_images`, `downloaded_videos`, `downloaded_wheels`, `media/...`.
 
@@ -175,6 +224,7 @@ tests/                    # vitest + jsdom com backend de arquivos simulado em m
 
 ## Versões
 
+- **0.2.3**: ajuda ganha as abas *Comandos* (todos os itens de Mais ações, com quando usar e riscos) e *gamelist.xml*; "Baixar gamelist" usa o "Salvar como" do Windows.
 - **0.2.2**: ajuda em 3 abas, logo com fundo transparente, pastas `tools`/`backup`/`alg`/`boot` escondidas, abertura pelo cache sem tela de leitura.
 - **0.2.1**: botão **? Ajuda** (abre estas seções numa janela), log em dock minimizável no rodapé, saves (`.srm`, `.state*`) fora da lista, abertura pelo cache bem mais rápida, "no alvo" refeito ao trocar o alvo.
 - **0.2.0**: app desktop com Tauri. Seletor de pastas nativo com caminhos reais lembrados, varredura, cópia e verificação em Rust, espaço livre lido direto do Windows, sem servidor Node.
