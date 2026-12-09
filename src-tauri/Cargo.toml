@@ -1,6 +1,6 @@
 [package]
 name = "pocketvault"
-version = "0.2.4"
+version = "0.3.0"
 description = "PocketVault: copia ROMs e mídias para o cartão SD do R36S de forma lenta, segura e verificada."
 edition = "2021"
 

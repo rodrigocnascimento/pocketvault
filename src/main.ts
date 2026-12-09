@@ -17,8 +17,9 @@ setBackend(tauriBackend);
 const app = new App();
 const select = stepSelect(app);
 const bar = foldersBar(app, () => select.open());
+select.setTop(bar.el);
 const panels = {
-  1: h('section', { class: 'step step-library' }, bar.el, select.el),
+  1: h('section', { class: 'step step-library' }, select.el),
   2: stepQueue(app),
 } as const;
 

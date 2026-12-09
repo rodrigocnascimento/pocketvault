@@ -1,6 +1,6 @@
-// Etapa 2 — Seleção de Jogos (master-detail).
-// Esquerda: filtros + lista densa virtualizada (todos os sistemas ou um só).
-// Direita: inspetor fixo do jogo ativo. Rodapé fixo com totais e ações.
+// Aba 1 — Pastas e jogos, em 3 colunas.
+// Esquerda: barra lateral de sistemas. Centro: pastas, filtros e a lista densa virtualizada.
+// Direita: preview do jogo ativo. Rodapé fixo com totais e ações.
 
 import type { App } from './app';
 import { h, setChildren, toast, select, numberInput } from './dom';
@@ -13,6 +13,8 @@ import { fmtBytes, sleep } from '../util/format';
 import { saveTextAs } from './saveFile';
 import { deleteScanCache, diffSummary, loadScanCache, sameIndex, saveScanCache } from '../scan/scanCache';
 import { fsb, tryGetDir } from '../fs/access';
+import { POPULAR, systemLabel, systemMeta } from '../data/systemsMetadata';
+import { systemIcon } from './systemIcons';
 import type { MediaField } from '../xml/gamelist';
 
 type MediaFilter = 'all' | 'with' | 'without';
@@ -46,7 +48,23 @@ export function stepSelect(app: App) {
   const root = h('section', { class: 'step step-select' });
   const searchInput = h('input', { type: 'search', class: 'search', placeholder: 'Buscar título ou nome de arquivo…' });
   const filterRow = h('div', { class: 'filters' });
-  const pills = h('div', { class: 'pills' });
+  // barra lateral de sistemas
+  const sysTitle = h('span', { class: 'sb-title' }, 'Sistemas');
+  const sysQueryInput = h('input', { type: 'search', class: 'sb-filter', placeholder: 'Filtrar console…' });
+  const sysList = h('div', { class: 'sb-list' });
+  const sysMore = h('button', { class: 'sb-more ghost' });
+  const sysEmptyCb = h('input', { type: 'checkbox' });
+  const sysEmptyLabel = h('span');
+  const sysEmptyToggle = h('label', { class: 'switch small sb-empty' }, sysEmptyCb, sysEmptyLabel);
+  const sidebar = h(
+    'aside',
+    { class: 'sysbar' },
+    h('div', { class: 'sb-head' }, sysTitle),
+    h('div', { class: 'sb-search' }, sysQueryInput),
+    sysList,
+    h('div', { class: 'sb-foot' }, sysMore, sysEmptyToggle),
+  );
+  const topSlot = h('div', { class: 'top-slot' });
   const status = h('span', { class: 'scanstatus muted small' });
   const revalEl = h('span', { class: 'revalstatus muted small' });
   const listCount = h('span', { class: 'muted' });
@@ -118,16 +136,13 @@ export function stepSelect(app: App) {
   root.append(
     h(
       'div',
-      { class: 'split' },
+      { class: 'split split3' },
+      sidebar,
       h(
         'div',
         { class: 'master' },
-        h(
-          'div',
-          { class: 'filterbar' },
-          h('div', { class: 'filters-top' }, searchInput, filterRow),
-          h('div', { class: 'pills-row' }, pills),
-        ),
+        topSlot,
+        h('div', { class: 'filterbar' }, h('div', { class: 'filters-top' }, searchInput, filterRow)),
         h(
           'div',
           { class: 'tablewrap' },
@@ -218,7 +233,7 @@ export function stepSelect(app: App) {
       batchTotal = Math.max(batchTotal, batchDone + scanning.size);
     }
     updateOverlay(system);
-    renderPills();
+    renderSidebar();
     return p;
   }
 
@@ -362,7 +377,7 @@ export function stepSelect(app: App) {
       batchDone = 0;
       updateOverlay();
       scheduleRebuild();
-      if (scanAbort.signal.aborted) toast('Leitura cancelada. Os sistemas já lidos continuam na lista; clique numa pill para ler o resto.', 'info');
+      if (scanAbort.signal.aborted) toast('Leitura cancelada. Os sistemas já lidos continuam na lista; clique num sistema na barra lateral para ler o resto.', 'info');
       setStatus('');
     }
   }
@@ -420,28 +435,124 @@ export function stepSelect(app: App) {
     );
   }
 
-  function renderPills() {
+  // ---------------------------------------------------------------- barra lateral de sistemas
+
+  /** quantos sistemas aparecem antes de "+ Outros" */
+  const TOP_N = 14;
+  let sysQuery = '';
+  let sysShowAll = false;
+  let sysShowEmpty = false;
+  interface SysEl {
+    el: HTMLButtonElement;
+    n: HTMLElement;
+    sel: HTMLElement;
+  }
+  const sysEls = new Map<string, SysEl>();
+
+  sysQueryInput.addEventListener('input', () => {
+    sysQuery = sysQueryInput.value.trim().toLowerCase();
+    renderSidebarNow();
+  });
+  sysMore.addEventListener('click', () => ((sysShowAll = !sysShowAll), renderSidebarNow()));
+  sysEmptyCb.addEventListener('change', () => ((sysShowEmpty = sysEmptyCb.checked), renderSidebarNow()));
+
+  function sysEl(value: string): SysEl {
+    let e = sysEls.get(value);
+    if (e) return e;
+    const isAll = value === 'all';
+    const lbl = isAll ? { name: 'Todos', slug: null } : systemLabel(value);
+    const n = h('span', { class: 'si-n' });
+    const sel = h('span', { class: 'si-sel' });
+    const el = h(
+      'button',
+      { class: 'sys-item', title: isAll ? 'Todos os sistemas' : value, onclick: () => setSystem(value) },
+      systemIcon(isAll ? 'all' : systemMeta(value).iconType),
+      h('span', { class: 'si-name' }, lbl.name, lbl.slug ? h('span', { class: 'si-slug' }, ` (${lbl.slug})`) : ''),
+      sel,
+      n,
+    ) as HTMLButtonElement;
+    e = { el, n, sel };
+    sysEls.set(value, e);
+    return e;
+  }
+
+  function paintSys(value: string, count: number | undefined, busy: boolean, partial: boolean, selected: number) {
+    const e = sysEl(value);
+    e.el.classList.toggle('on', systemFilter === value);
+    e.n.textContent = count !== undefined ? count.toLocaleString('pt-BR') : busy ? '…' : '';
+    e.n.classList.toggle('partial', partial);
+    e.sel.textContent = selected ? `✓${selected.toLocaleString('pt-BR')}` : '';
+    e.sel.title = selected ? `${selected} selecionado(s)` : '';
+    return e.el;
+  }
+
+  // contadores atualizados no máximo a cada 120 ms (a lista não pula durante a leitura)
+  let sidebarTimer: ReturnType<typeof setTimeout> | 0 = 0;
+  function renderSidebar() {
+    if (sidebarTimer) return;
+    sidebarTimer = setTimeout(() => {
+      sidebarTimer = 0;
+      renderSidebarNow();
+    }, 120);
+  }
+
+  function renderSidebarNow() {
+    if (sidebarTimer) clearTimeout(sidebarTimer), (sidebarTimer = 0);
     const sys = systemsAvailable();
     const count = (s: string) => app.scans.get(s)?.games.length;
     const selCount = (s: string) => app.selection.get(s)?.size ?? 0;
-    const pill = (value: string, label: string, n?: number, sel = 0) =>
-      h(
-        'button',
-        { class: `pill${systemFilter === value ? ' on' : ''}`, onclick: () => setSystem(value) },
-        label,
-        n !== undefined ? h('span', { class: 'n' }, n.toLocaleString('pt-BR')) : scanning.has(value) ? h('span', { class: 'n' }, '…') : '',
-        sel ? h('span', { class: 'n sel' }, `✓ ${sel}`) : '',
-      );
+    const entries = new Map((app.baseInfo?.dirs ?? []).map((d) => [d.name, d.entryCount]));
+    const isEmpty = (s: string) => count(s) === 0;
+    const empties = sys.filter(isEmpty);
+    const nonEmpty = sys.filter((s) => !isEmpty(s));
+    let vis = sysShowEmpty ? sys : nonEmpty;
+    if (sysQuery) {
+      vis = vis.filter((s) => s.toLowerCase().includes(sysQuery) || systemMeta(s).displayName.toLowerCase().includes(sysQuery));
+    }
+    // ordem estável desde o início (não depende da leitura): os mais populares primeiro,
+    // depois pelo número de itens na pasta; pastas de apoio (bios, themes…) ficam no fim
+    const pop = (s: string) => {
+      const i = POPULAR.indexOf(s.toLowerCase());
+      return i < 0 ? POPULAR.length : i;
+    };
+    const rank = (s: string) => (NON_GAME_DIRS.has(s.toLowerCase()) ? -1 : (entries.get(s) ?? 0));
+    const ranked = [...vis].sort((a, b) => pop(a) - pop(b) || rank(b) - rank(a) || NAME_COLLATOR.compare(a, b));
+    let top = ranked;
+    let rest: string[] = [];
+    if (!sysQuery && ranked.length > TOP_N + 1) {
+      top = ranked.slice(0, TOP_N);
+      rest = ranked.slice(TOP_N).sort((a, b) => NAME_COLLATOR.compare(a, b));
+      // o sistema escolhido sempre aparece
+      if (!sysShowAll && rest.includes(systemFilter)) top = [...top, systemFilter];
+    }
+
     const all = systemsForAll();
-    const allLoaded = all.every((s) => app.scans.has(s));
-    const totalAll = all.reduce((a, s) => a + (count(s) ?? 0), 0);
-    setChildren(pills, sys.length > 1 ? pill('all', 'Todos', allLoaded ? totalAll : undefined) : '', ...sys.map((s) => pill(s, s, count(s), selCount(s))));
+    const loaded = all.filter((s) => app.scans.has(s));
+    const totalAll = loaded.reduce((a, s) => a + (count(s) ?? 0), 0);
+    const totalSel = all.reduce((a, s) => a + selCount(s), 0);
+    const busy = (s: string) => scanning.has(s) || (scanAllRunning && !app.scans.has(s));
+    const nodes: Node[] = [];
+    if (sys.length > 1 && !sysQuery) nodes.push(paintSys('all', loaded.length ? totalAll : undefined, scanAllRunning, loaded.length < all.length, totalSel));
+    for (const s of top) nodes.push(paintSys(s, count(s), busy(s), false, selCount(s)));
+    if (sysShowAll && rest.length) {
+      nodes.push(h('div', { class: 'sb-group' }, `Outros ${rest.length}`));
+      for (const s of rest) nodes.push(paintSys(s, count(s), busy(s), false, selCount(s)));
+    }
+    if (!nodes.length) nodes.push(h('div', { class: 'sb-none muted small' }, !app.base ? 'Escolha a pasta base.' : sysQuery ? 'Nenhum console com esse nome.' : 'Nenhum sistema.'));
+    sysList.replaceChildren(...nodes);
+
+    sysTitle.textContent = `Sistemas (${nonEmpty.length.toLocaleString('pt-BR')})`;
+    sysMore.hidden = !!sysQuery || !rest.length;
+    sysMore.textContent = sysShowAll ? '− Mostrar menos' : `+ Outros ${rest.length} sistemas (ver todos)`;
+    sysEmptyToggle.hidden = !empties.length;
+    sysEmptyCb.checked = sysShowEmpty;
+    sysEmptyLabel.textContent = `Mostrar vazias (${empties.length})`;
   }
 
   function setSystem(value: string) {
     userCancelled = false;
     systemFilter = value;
-    renderPills();
+    renderSidebarNow();
     rebuild(false);
     renderFooter();
     if (value === 'all') void scanAll();
@@ -456,7 +567,7 @@ export function stepSelect(app: App) {
     rebuildRaf = requestAnimationFrame(() => {
       rebuildRaf = 0;
       lastRebuildAt = performance.now();
-      renderPills();
+      renderSidebar();
       rebuild(true);
     });
   }
@@ -494,6 +605,7 @@ export function stepSelect(app: App) {
     if (active && !items.includes(active)) {
       const still = items.find((it) => it.g === active!.g);
       if (still) active = still;
+      else if (!keepScroll) inspectorEmpty(); // trocou de sistema/filtro e o jogo saiu da lista
     }
     renderFooter();
   }
@@ -562,7 +674,7 @@ export function stepSelect(app: App) {
   function afterSelectionChange() {
     list.refresh();
     renderFooter();
-    renderPills();
+    renderSidebar();
     app.emit('selection');
     if (onlySelected) rebuild(true);
     if (active) updateInspectorSelButton();
@@ -647,6 +759,17 @@ export function stepSelect(app: App) {
     ];
     selBtn = h('button', { onclick: () => toggle(items.indexOf(it), !isSel(it), false) }) as HTMLButtonElement;
     updateInspectorSelButton();
+    // tamanho em disco por tipo (o que está desligado no rodapé aparece riscado)
+    const romBytes = g.romFiles.reduce((a, r) => a + (scan.files.get(r)?.size ?? 0), 0);
+    const byCat: Record<string, number> = {};
+    for (const [f, r] of Object.entries(g.media) as [MediaField, string][]) {
+      const c = mediaCategory(f);
+      byCat[c] = (byCat[c] ?? 0) + (scan.files.get(r)?.size ?? 0);
+    }
+    const catLabel: Record<string, string> = { images: 'Capa', videos: 'Vídeo', marquees: 'Logo', manuals: 'Manual' };
+    const m = g.media;
+    const mb = (on: boolean, t: string) => h('span', { class: `mb${on ? ' on' : ''}` }, t);
+    const xml = gamelistForGames([g], (f) => choice[mediaCategory(f)], app.settings.gamelist.lean);
     setChildren(
       inspector,
       h(
@@ -654,13 +777,15 @@ export function stepSelect(app: App) {
         { class: 'ins-head' },
         logo ? h('img', { src: logo, class: 'ins-logo', alt: 'logo' }) : '',
         h('h2', null, g.name),
+        h('div', { class: 'ins-file', title: g.romFiles.join('\n') }, g.rel),
         h(
           'div',
           { class: 'ins-tags' },
-          h('span', { class: 'badge sys' }, scan.system),
+          h('span', { class: 'badge sys', title: systemMeta(scan.system).displayName }, scan.system),
+          mb(!!(m.image || m.thumbnail || m.boxart || m.mix), 'IMG'),
+          mb(!!m.video, 'VID'),
+          mb(!!(m.marquee || m.wheel), 'WHL'),
           g.target === 'yes' ? h('span', { class: 'badge yes' }, 'já está no alvo') : g.target === 'diff' ? h('span', { class: 'badge err' }, 'no alvo com tamanho diferente') : h('span', { class: 'badge' }, 'não está no alvo'),
-          meta.releasedate ? h('span', { class: 'badge' }, meta.releasedate.slice(0, 4)) : '',
-          meta.genre ? h('span', { class: 'badge' }, meta.genre) : '',
         ),
       ),
       h(
@@ -678,11 +803,22 @@ export function stepSelect(app: App) {
         meta.publisher ? [h('dt', null, 'Distribuidora'), h('dd', null, meta.publisher)] : [],
         meta.players ? [h('dt', null, 'Jogadores'), h('dd', null, meta.players)] : [],
       ),
-      meta.desc ? h('p', { class: 'ins-desc' }, meta.desc) : g.meta ? '' : h('p', { class: 'muted small' }, 'Sem entrada no gamelist.xml: o nome veio do arquivo.'),
       h(
         'div',
+        { class: 'ins-sizes' },
+        h('div', null, h('span', { class: 'muted' }, 'Tamanho total '), h('b', null, fmtBytes(gameCopySize(scan, g, choice)))),
+        h(
+          'div',
+          { class: 'ins-size-parts' },
+          h('span', null, `ROM ${fmtBytes(romBytes)}`),
+          ...Object.entries(byCat).map(([c, b]) => h('span', { class: choice[c as keyof typeof choice] ? '' : 'off', title: choice[c as keyof typeof choice] ? '' : 'Desligado no rodapé: não será copiado' }, `${catLabel[c] ?? c} ${fmtBytes(b)}`)),
+        ),
+      ),
+      meta.desc ? h('div', { class: 'ins-desc' }, meta.desc) : g.meta ? '' : h('p', { class: 'muted small' }, 'Sem entrada no gamelist.xml: o nome veio do arquivo.'),
+      h(
+        'details',
         { class: 'ins-files' },
-        h('div', { class: 'ins-files-head' }, h('span', null, 'Arquivos que serão copiados'), h('b', null, fmtBytes(gameCopySize(scan, g, choice)))),
+        h('summary', { class: 'ins-files-head' }, h('span', null, `Arquivos (${files.length})`), h('b', null, fmtBytes(gameCopySize(scan, g, choice)))),
         ...files.map(([kind, rel, size, on]) =>
           h(
             'div',
@@ -693,8 +829,9 @@ export function stepSelect(app: App) {
           ),
         ),
       ),
-      h('div', { class: 'ins-actions' }, selBtn),
+      h('details', { class: 'ins-files ins-xml' }, h('summary', { class: 'ins-files-head' }, h('span', null, 'Entrada no gamelist.xml'), h('span', { class: 'muted small' }, 'como vai para o alvo')), h('pre', { class: 'xml' }, xmlEntry(xml))),
     );
+    inspector.append(h('div', { class: 'ins-actions' }, selBtn));
   }
 
   function fmtDate(s: string): string {
@@ -844,7 +981,7 @@ export function stepSelect(app: App) {
     setChildren(
       fMoreBody,
       h('button', { disabled: !sel.length, onclick: () => ((fMore.open = false), void exportGamelist()) }, '⬇ Baixar gamelist.xml da seleção (dry-run)'),
-      h('button', { disabled: !one || !app.target, onclick: () => ((fMore.open = false), void regenerate(one!)), title: one ? '' : 'Escolha um sistema nas pills' }, `♻ Recriar gamelist.xml do alvo${one ? ` · ${one}` : ' (escolha um sistema)'}`),
+      h('button', { disabled: !one || !app.target, onclick: () => ((fMore.open = false), void regenerate(one!)), title: one ? '' : 'Escolha um sistema na barra lateral' }, `♻ Recriar gamelist.xml do alvo${one ? ` · ${one}` : ' (escolha um sistema)'}`),
       h('button', { disabled: !one || !app.target || app.mode === 'single', onclick: () => ((fMore.open = false), void copyWholeFolder(one!)), title: 'Copia a pasta como está (ex.: bios), com o gamelist.xml original' }, `📁 Copiar a pasta inteira${one ? ` · ${one}` : ' (escolha um sistema)'} → fila`),
       h('button', { disabled: !one, onclick: () => ((fMore.open = false), void ensureScanned(one!, true)) }, `⟳ Reler pasta da base${one ? ` · ${one}` : ''}`),
       h('button', { disabled: !app.base, onclick: () => ((fMore.open = false), void rereadAll()), title: 'Ignora o cache e lê tudo do disco de novo' }, '⟳ Reler a base inteira (ignorar cache)'),
@@ -976,7 +1113,7 @@ export function stepSelect(app: App) {
   }
 
   app.on('baseInfo', () => {
-    renderPills();
+    renderSidebar();
     rebuild(false);
   });
   // alvo trocado (ou escolhido depois da leitura): refaz o "no alvo" de tudo que já foi lido
@@ -987,7 +1124,7 @@ export function stepSelect(app: App) {
       lastTarget = now;
       if (app.scans.size) void refreshTargets();
     }
-    renderPills();
+    renderSidebar();
     inspectorEmpty();
     rebuild(false);
     renderSpaceBody();
@@ -1015,13 +1152,30 @@ export function stepSelect(app: App) {
   app.on('settings', () => app.step === 1 && renderFooter());
 
   renderFilterRow();
-  renderPills();
+  renderSidebarNow();
   renderMediaToggles();
   renderSpaceBody();
   inspectorEmpty();
   rebuild(false);
 
-  return { el: root, open };
+  /** a barra de pastas (base/alvo) fica no topo da coluna central */
+  function setTop(el: HTMLElement) {
+    topSlot.replaceChildren(el);
+  }
+
+  return { el: root, open, setTop };
+}
+
+/** Só o <game> do XML gerado (sem o cabeçalho e o <gameList>). */
+function xmlEntry(xml: string): string {
+  const a = xml.search(/<game[\s>]/);
+  const b = xml.lastIndexOf('</gameList>');
+  if (a < 0) return xml;
+  return xml
+    .slice(a, b < 0 ? undefined : b)
+    .replace(/^\s+$/gm, '')
+    .replace(/^(\t|  )/gm, '')
+    .trim();
 }
 
 /** Tipo do arquivo para a prévia (o WebView precisa dele para tocar vídeo). */

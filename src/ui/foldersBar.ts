@@ -14,12 +14,37 @@ export function foldersBar(app: App, onBaseReady: () => void) {
   const targetSlot = h('div', { class: 'fslot' });
   const structSummary = h('span');
   const structBody = h('div', { class: 'popbody down wide' });
-  const structPop = h('details', { class: 'pop' }, h('summary', { class: 'btnlike' }, '🗂 Estrutura de pastas ', structSummary), structBody);
+  const structPop = h('details', { class: 'pop' }, h('summary', { class: 'btnlike' }, '🗂 Estrutura ', structSummary), structBody);
+  // recolhida: uma linha fina "C:\EASYROMS → F:\" para dar mais altura à lista
+  const COLLAPSE_KEY = 'pocketvault:foldersbar:collapsed';
+  let collapsed = localStorage.getItem(COLLAPSE_KEY) === '1';
+  const compact = h('button', { class: 'fb-compact ghost', title: 'Mostrar base e alvo', onclick: () => setCollapsed(false) });
+  const collapseBtn = h('button', { class: 'ghost small fb-collapse', title: 'Recolher a barra de pastas', onclick: () => setCollapsed(true) }, '▴');
   const el = h(
     'div',
     { class: 'foldersbar' },
-    h('div', { class: 'fb-row' }, baseSlot, h('span', { class: 'fb-arrow' }, '→'), targetSlot, h('span', { class: 'spacer' }), structPop),
+    h('div', { class: 'fb-row' }, baseSlot, h('span', { class: 'fb-arrow' }, '→'), targetSlot, h('span', { class: 'spacer' }), structPop, collapseBtn),
+    compact,
   );
+  function setCollapsed(v: boolean) {
+    collapsed = v;
+    localStorage.setItem(COLLAPSE_KEY, v ? '1' : '0');
+    renderCollapse();
+  }
+  function renderCollapse() {
+    const can = !!app.base && !!app.target;
+    el.classList.toggle('collapsed', can && collapsed);
+    collapseBtn.hidden = !can;
+    setChildren(
+      compact,
+      h('span', { class: 'fs-label' }, 'Base'),
+      h('span', { class: 'fb-c-name' }, app.base ? app.displayName('base') : '—'),
+      h('span', { class: 'fb-arrow' }, '→'),
+      h('span', { class: 'fs-label' }, 'Alvo'),
+      h('span', { class: 'fb-c-name' }, app.target ? app.displayName('target') : '—'),
+      h('span', { class: 'muted small' }, '▾ trocar'),
+    );
+  }
 
   document.addEventListener('click', (e) => {
     if (structPop.open && !structPop.contains(e.target as Node)) structPop.open = false;
@@ -249,6 +274,7 @@ export function foldersBar(app: App, onBaseReady: () => void) {
   }
 
   function render() {
+    renderCollapse();
     void slot('base');
     void slot('target');
     renderStructure();
