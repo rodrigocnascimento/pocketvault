@@ -10,8 +10,8 @@ export default defineConfig({
   server: { port: 5173, strictPort: true, open: false, host: 'localhost' },
   build: {
     target: 'es2022',
-    // duas páginas: o app e a janela de ajuda
-    rollupOptions: { input: { main: 'index.html', help: 'help.html' } },
+    // três páginas: o app, a janela de ajuda e a de novidades (changelog)
+    rollupOptions: { input: { main: 'index.html', help: 'help.html', changelog: 'changelog.html' } },
   },
   test: { environment: 'jsdom' },
 } as any);

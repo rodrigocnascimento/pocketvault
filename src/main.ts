@@ -10,6 +10,8 @@ import { stepSelect } from './ui/stepSelect';
 import { stepQueue } from './ui/stepQueue';
 import { logDock } from './ui/logDock';
 import { openHelp } from './ui/help';
+import { openChangelog } from './ui/changelog';
+import { checkForUpdate } from './update';
 import { fmtBytes } from './util/format';
 
 setBackend(tauriBackend);
@@ -58,8 +60,11 @@ function renderStatus() {
     .join('  ·  ');
 }
 
+// Número da versão: abre as novidades (CHANGELOG) e o botão de procurar atualização
+const verBtn = h('button', { class: 'brand-ver', title: 'Novidades e atualizações', onclick: () => void openChangelog() }, `v${__APP_VERSION__}`);
+
 document.getElementById('app')!.append(
-  h('header', { class: 'top' }, h('div', { class: 'brand', title: `PocketVault v${__APP_VERSION__}` }, h('img', { class: 'brand-icon', src: '/pocketvault-icon.png', alt: '' }), h('img', { class: 'brand-name', src: '/pocketvault-name.svg', alt: 'PocketVault' }), h('span', { class: 'brand-ver' }, `v${__APP_VERSION__}`)), tabs, status, h('button', { class: 'ghost small help-btn', title: 'Como usar o PocketVault', onclick: () => void openHelp() }, '? Ajuda')),
+  h('header', { class: 'top' }, h('div', { class: 'brand', title: `PocketVault v${__APP_VERSION__}` }, h('img', { class: 'brand-icon', src: '/pocketvault-icon.png', alt: '' }), h('img', { class: 'brand-name', src: '/pocketvault-name.svg', alt: 'PocketVault' }), verBtn), tabs, status, h('button', { class: 'ghost small help-btn', title: 'Como usar o PocketVault', onclick: () => void openHelp() }, '? Ajuda')),
   mainEl,
   logDock(app),
 );
@@ -84,3 +89,21 @@ void getCurrentWindow().onCloseRequested(async (e) => {
   });
   if (!ok) e.preventDefault();
 });
+
+// Toda abertura procura uma versão nova (em silêncio se não houver ou se estiver sem internet)
+void (async () => {
+  const res = await checkForUpdate();
+  if (res.kind !== 'available') return;
+  const { version } = res.update;
+  void res.update.close();
+  verBtn.classList.add('has-update');
+  verBtn.textContent = `v${__APP_VERSION__} · nova ${version}`;
+  verBtn.title = `PocketVault ${version} disponível: clique para ver as novidades e instalar`;
+  const ok = await ask(`O PocketVault ${version} está disponível (você está na ${__APP_VERSION__}). Ver as novidades e instalar agora?`, {
+    title: 'PocketVault',
+    kind: 'info',
+    okLabel: 'Ver e instalar',
+    cancelLabel: 'Depois',
+  });
+  if (ok) await openChangelog(true);
+})();
