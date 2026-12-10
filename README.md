@@ -59,11 +59,25 @@ O workflow `.github/workflows/build-windows.yml` (*Instalador Windows*) compila 
 - **Tag `v*`** (ex.: `v0.3.1`): cria a Release no GitHub com o `PocketVault_<versão>_x64-setup.exe` anexado. A tag precisa ser igual à versão do `src-tauri/tauri.conf.json`, senão o build para.
 - **Manual** (aba *Actions* → *Instalador Windows* → *Run workflow*): só compila e deixa o setup como artefato da execução.
 
+Na tag, o instalador e o `latest.json` saem **assinados** com a chave do updater (secrets `TAURI_SIGNING_PRIVATE_KEY` e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` no repositório). As notas da Release vêm da seção da versão no [CHANGELOG](CHANGELOG.md).
+
+Para lançar uma versão:
+
+1. Suba a versão em `package.json`, `src-tauri/tauri.conf.json` e `src-tauri/Cargo.toml`.
+2. Escreva as novidades no topo do [`CHANGELOG.md`](CHANGELOG.md), numa seção `## X.Y.Z · AAAA-MM-DD` (é a página que o app mostra ao clicar no número da versão).
+3. Faça o commit e publique a tag:
+
 ```powershell
 git push origin tauri
-git tag v0.3.1
-git push origin v0.3.1
+git tag v0.4.0
+git push origin v0.4.0
 ```
+
+### Atualização automática
+
+O app usa o `tauri-plugin-updater`. Ao abrir, e no botão **Verificar novas atualizações** da página de novidades, ele lê `https://github.com/rodrigocnascimento/pocketvault/releases/latest/download/latest.json`, confere a assinatura com a chave pública do `tauri.conf.json` (`plugins.updater.pubkey`) e, se houver versão nova, baixa e roda o instalador em modo passivo, que fecha e reabre o PocketVault. Só faz sentido na versão instalada pelo setup (em `npm run app` ele até encontra a versão nova, mas instalar troca o app instalado, não o de desenvolvimento).
+
+A chave privada é o que autoriza uma atualização: guarde um backup dela e da senha fora do PC. Se perder, as versões já instaladas não aceitam mais atualizações e será preciso reinstalar pelo setup.
 
 ## Primeiro uso, passo a passo
 
@@ -263,14 +277,3 @@ public/                   # ícone, favicon e nome (SVG)
 docs/                     # logo
 tests/                    # vitest + jsdom com backend de arquivos simulado em memória
 ```
-
-## Versões
-
-- **0.3.1**: favoritos na barra de sistemas (★, ficam no topo e são lembrados) e preview 25% mais largo, com capa e vídeo maiores.
-- **0.3.0**: nova tela *1. Pastas e jogos* em três colunas. As pills de sistema viraram uma barra lateral com ícones por tipo de console, nome amigável, contador e filtro; a lista de jogos usa a altura toda; o preview mostra o tamanho por tipo (ROM, capa, vídeo, logo) e a entrada do gamelist.xml. A barra de base e alvo pode ser recolhida.
-- **0.2.4**: ajuda ganha a aba *Ritmo e segurança*, com cada opção da fila, valores para cartão frágil e riscos (em destaque o modo MOVER).
-- **0.2.3**: ajuda ganha as abas *Comandos* (todos os itens de Mais ações, com quando usar e riscos) e *gamelist.xml*; "Baixar gamelist" usa o "Salvar como" do Windows.
-- **0.2.2**: ajuda em 3 abas, logo com fundo transparente, pastas `tools`/`backup`/`alg`/`boot` escondidas, abertura pelo cache sem tela de leitura.
-- **0.2.1**: botão **? Ajuda** (abre estas seções numa janela), log em dock minimizável no rodapé, saves (`.srm`, `.state*`) fora da lista, abertura pelo cache bem mais rápida, "no alvo" refeito ao trocar o alvo.
-- **0.2.0**: app desktop com Tauri. Seletor de pastas nativo com caminhos reais lembrados, varredura, cópia e verificação em Rust, espaço livre lido direto do Windows, sem servidor Node.
-- **0.1.0**: primeira versão (web, Chrome/Edge). Seleção com busca e inspetor, fila de cópia controlada, gamelist enxuto, leitura automática do espaço do cartão, cache da base.

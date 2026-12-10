@@ -34,7 +34,10 @@ header.top { display: flex; align-items: center; gap: 22px; padding: 0 20px; hei
 .brand { display: flex; align-items: center; gap: 8px; }
 .brand-icon { width: 30px; height: 30px; border-radius: 7px; }
 .brand-name { height: 24px; width: auto; display: block; margin-right: -48px; } /* o SVG tem sobra à direita do texto */
-.brand-ver { font-family: var(--mono); font-size: 11px; color: var(--muted, #8b949e); border: 1px solid var(--line, #2a3340); border-radius: 999px; padding: 1px 7px; }
+.brand-ver { font-family: var(--mono); font-size: 11px; line-height: 1.5; color: var(--muted, #8b949e); background: transparent; border: 1px solid var(--line, #2a3340); border-radius: 999px; padding: 1px 7px; }
+button.brand-ver { cursor: pointer; }
+button.brand-ver:hover { color: var(--text); border-color: var(--accent); }
+.brand-ver.has-update { color: #86efac; border-color: #22c55e; }
 .stepper { display: flex; gap: 2px; height: 100%; }
 .step-tab { position: relative; background: transparent; border: 0; border-radius: 0; color: var(--muted); padding: 0 16px; height: 100%; font-weight: 550; display: flex; align-items: center; gap: 8px; border-bottom: 2px solid transparent; }
 .step-tab:hover:not(:disabled) { color: var(--text); background: var(--panel2); border-color: transparent; border-bottom-color: var(--line2); }
@@ -498,3 +501,18 @@ details.ins-files > summary > span:first-child { flex: 1; }
 .split3 .filters select { width: 118px; }
 .split3 .filters-top, .split3 .filters { flex-wrap: wrap; }
 .split3 .filters-top .search { flex: 1 1 140px; }
+
+/* Novidades (changelog.html) */
+.changelog-body h2 { color: var(--text); font-size: 17px; font-weight: 650; margin: 34px 0 10px; padding-top: 18px; border-top: 1px solid var(--line); }
+.changelog-body h1 + h2 { border-top: 0; padding-top: 0; margin-top: 8px; }
+.update-box { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; margin: 0 0 30px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); }
+.update-box button { align-self: flex-start; }
+.update-msg { margin: 0 !important; color: var(--text); }
+.update-msg.ok { color: #86efac; }
+.update-msg.err { color: #fca5a5; }
+.update-msg.new { font-weight: 650; color: #86efac; }
+.update-notes { font-size: 13.5px; line-height: 1.6; }
+.update-notes > :last-child { margin-bottom: 0; }
+.update-actions { display: flex; gap: 10px; }
+.update-bar { height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.update-bar-fill { height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
